@@ -15,6 +15,11 @@ body {
   display: flex;
   justify-content: center;
   align-items: center;
+  overscroll-behavior: none;
+}
+
+button {
+  touch-action: manipulation;
 }
 
 #root {
@@ -395,20 +400,36 @@ body {
   text-shadow: none;
 }
 
-/* ───────────────────────── SCREEN 3: IN-RING HUD & STAGE ───────────────────────── */
+/* ───────────────────────── SCREEN 3: IN-RING HUD, STAGE & TOUCH CONTROLS ───────────────────────── */
 .ring-screen {
   width: 100%;
   height: 100%;
   padding: 0.55rem 0.25rem 0.65rem;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: auto auto 1fr;
+  grid-template-areas:
+    'hud hud'
+    'ring ring'
+    'footer footer';
   align-items: center;
-  justify-content: space-between;
+  justify-items: center;
   gap: 0.25rem;
   background: #77c2de;
 }
 
+.ring-screen--touch {
+  grid-template-areas:
+    'hud hud'
+    'ring ring'
+    'stick punch';
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .ring-hud {
+  grid-area: hud;
   width: 100%;
   padding: 0.1rem 0.75rem 0;
   display: grid;
@@ -524,6 +545,7 @@ body {
 }
 
 .ring-wrap {
+  grid-area: ring;
   position: relative;
   width: 98%;
   aspect-ratio: 1 / 1;
@@ -531,7 +553,6 @@ body {
   justify-content: center;
   align-items: center;
   overflow: hidden;
-  flex-shrink: 0;
 }
 
 .ring-canvas {
@@ -615,8 +636,9 @@ body {
 }
 
 .ring-footer {
+  grid-area: footer;
   width: 100%;
-  flex: 1;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -631,4 +653,179 @@ body {
   text-align: center;
   color: #071929;
   opacity: 0.82;
+}
+
+/* Classic 8-way arcade virtual joystick & single PUNCH button (non-overlapping in portrait & landscape) */
+.touch-slot {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.25rem;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch-slot--stick {
+  grid-area: stick;
+}
+
+.touch-slot--punch {
+  grid-area: punch;
+}
+
+.stick-gate {
+  width: 126px;
+  height: 126px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #4b95b3 0%, #2a6e8c 70%, #194d66 100%);
+  border: 3px solid #092033;
+  box-shadow:
+    inset 0 4px 8px rgba(7, 25, 41, 0.45),
+    0 4px 0 #1b5b78;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  cursor: grab;
+}
+
+.stick-gate:active {
+  cursor: grabbing;
+}
+
+.stick-well {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, #0b1b2b 0%, #14324a 78%, #1d4969 100%);
+  border: 2px solid #092033;
+  box-shadow: inset 0 5px 10px rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stick-tick {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: rgba(186, 230, 253, 0.35);
+  border-radius: 2px;
+}
+
+.stick-tick--n { top: 6px; left: 50%; transform: translateX(-50%); }
+.stick-tick--s { bottom: 6px; left: 50%; transform: translateX(-50%); }
+.stick-tick--w { left: 6px; top: 50%; transform: translateY(-50%); }
+.stick-tick--e { right: 6px; top: 50%; transform: translateY(-50%); }
+
+.stick-knob {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #fca5a5 0%, #ef4444 38%, #b91c1c 80%, #7f1d1d 100%);
+  border: 3px solid #091421;
+  box-shadow:
+    inset -3px -4px 0 rgba(69, 10, 10, 0.45),
+    0 6px 10px rgba(5, 12, 24, 0.65);
+  transition: transform 45ms linear;
+}
+
+.punch-btn {
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  padding: 0;
+  background: #092033;
+  border: 3px solid #092033;
+  box-shadow:
+    0 7px 0 #1b5b78,
+    0 10px 16px rgba(7, 25, 41, 0.35);
+  cursor: pointer;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 50ms ease, box-shadow 50ms ease;
+}
+
+.punch-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.punch-cap {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 26%, #fde047 0%, #f97316 28%, #dc2626 70%, #991b1b 100%);
+  border: 3px solid #fef08a;
+  box-shadow: inset 0 -6px 0 rgba(127, 29, 29, 0.6);
+  color: #ffffff;
+  font-size: 1.02rem;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-shadow:
+    1px 1px 0 #450a0a,
+    -1px 1px 0 #450a0a,
+    0 2px 0 #450a0a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.punch-btn--pressed,
+.punch-btn:active:not(:disabled) {
+  transform: translateY(5px);
+  box-shadow:
+    0 2px 0 #1b5b78,
+    0 4px 8px rgba(7, 25, 41, 0.35);
+}
+
+/* Landscape mobile viewport: joystick flanks left edge, square ring maximizes height in center, punch flanks right edge */
+@media (orientation: landscape) and (max-height: 540px) {
+  .arcade-backdrop {
+    padding: 0;
+  }
+
+  .arcade-frame {
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    aspect-ratio: auto;
+    border: none;
+    border-radius: 0;
+  }
+
+  .ring-screen--touch {
+    padding: 0.35rem 0.75rem;
+    grid-template-columns: minmax(132px, 1fr) auto minmax(132px, 1fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      'stick hud punch'
+      'stick ring punch';
+    gap: 0.2rem 0.75rem;
+  }
+
+  .ring-screen--touch .ring-hud {
+    padding: 0 0.25rem;
+  }
+
+  .ring-screen--touch .hud-score-num {
+    font-size: 2.2rem;
+  }
+
+  .ring-screen--touch .hud-clock-num {
+    font-size: 1.5rem;
+  }
+
+  .ring-screen--touch .ring-wrap {
+    width: auto;
+    height: min(calc(100dvh - 74px), 56vw);
+    aspect-ratio: 1 / 1;
+  }
 }

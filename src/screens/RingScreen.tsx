@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { BoxerCosmetic } from '../art/skins';
 import type { SfxId } from '../audio/soundEngine';
+import { TouchPunchButton, VirtualJoystick } from '../components/MobileControls';
 import { SoundIconCanvas } from '../components/PixelCanvases';
 import type { AiDifficulty } from '../engine/aiController';
 import type { MatchEvent, MatchOutcome } from '../engine/matchEngine';
+import { createTouchController, useTouchEnabled } from '../input/touchInput';
 import { RING_VIEW_SIZE } from '../renderer/pixelRenderer';
 import { useMatchSession } from '../useMatchSession';
 
@@ -44,12 +46,15 @@ export function RingScreen({
   onMainScreen,
 }: RingScreenProps) {
   const [paused, setPaused] = useState(false);
+  const touchEnabled = useTouchEnabled();
+  const [touchController] = useState(() => createTouchController());
 
   const { canvasRef, hud, rematch } = useMatchSession({
     difficulty,
     leftSkin: playerSkin,
     rightSkin: cpuSkin,
     paused,
+    touchController,
     onMatchEvents,
   });
 
@@ -78,7 +83,7 @@ export function RingScreen({
   };
 
   return (
-    <section className="ring-screen">
+    <section className={`ring-screen${touchEnabled ? ' ring-screen--touch' : ''}`}>
       {/* Unboxed large arcade score HUD over uniform intro blue */}
       <header className="ring-hud">
         <div className="hud-side">
@@ -198,12 +203,25 @@ export function RingScreen({
         )}
       </div>
 
-      {/* Lower deck below the ring stage (desktop controls hint; Ticket 08 mounts touch controls here on touch devices) */}
-      <footer className="ring-footer">
-        <p className="ring-controls-hint">
-          WASD / ARROWS: MOVE · SPACE / J / ENTER: PUNCH · P / ESC: PAUSE
-        </p>
-      </footer>
+      {/* Touch controls auto-enable on touch devices (below ring in portrait, flanking in landscape) */}
+      {touchEnabled ? (
+        <>
+          <VirtualJoystick
+            controller={touchController}
+            disabled={paused || hud.outcome !== null}
+          />
+          <TouchPunchButton
+            controller={touchController}
+            disabled={paused || hud.outcome !== null}
+          />
+        </>
+      ) : (
+        <footer className="ring-footer">
+          <p className="ring-controls-hint">
+            WASD / ARROWS: MOVE · SPACE / J / ENTER: PUNCH · P / ESC: PAUSE
+          </p>
+        </footer>
+      )}
     </section>
   );
 }

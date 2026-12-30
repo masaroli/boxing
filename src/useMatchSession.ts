@@ -18,6 +18,7 @@ import {
   type StreakCallout,
 } from './engine/matchEngine';
 import { createKeyboardController, type KeyboardController } from './input/keyboardInput';
+import { combinePlayerInputs, type TouchController } from './input/touchInput';
 import { renderMatchRing, type PixelRenderOptions } from './renderer/pixelRenderer';
 import { EMPTY_RING_EFFECTS, stepRingEffects, type RingEffectsState } from './ringEffects';
 
@@ -29,6 +30,7 @@ export interface MatchSessionConfig {
   readonly leftSkin: BoxerCosmetic;
   readonly rightSkin: BoxerCosmetic;
   readonly paused: boolean;
+  readonly touchController?: TouchController;
   readonly onMatchEvents?: (events: readonly MatchEvent[]) => void;
 }
 
@@ -90,6 +92,9 @@ export function useMatchSession(config: MatchSessionConfig) {
   const pausedRef = useRef<boolean>(config.paused);
   pausedRef.current = config.paused;
 
+  const touchRef = useRef<TouchController | undefined>(config.touchController);
+  touchRef.current = config.touchController;
+
   const onMatchEventsRef = useRef(config.onMatchEvents);
   onMatchEventsRef.current = config.onMatchEvents;
 
@@ -126,6 +131,7 @@ export function useMatchSession(config: MatchSessionConfig) {
     accumulatorRef.current = 0;
     lastHudRef.current = freshHud;
     keyboardRef.current?.reset();
+    touchRef.current?.reset();
     setHud(freshHud);
 
     const ctx = canvasRef.current?.getContext('2d');
@@ -134,9 +140,10 @@ export function useMatchSession(config: MatchSessionConfig) {
     }
   }, []);
 
-  // Reset held & latched keys on BOTH pause entry AND resume so inputs tapped while paused never fire on resume
+  // Reset held & latched inputs on BOTH pause entry AND resume so inputs tapped while paused never fire on resume
   useEffect(() => {
     keyboardRef.current?.reset();
+    touchRef.current?.reset();
   }, [config.paused]);
 
   useEffect(() => {
@@ -167,7 +174,9 @@ export function useMatchSession(config: MatchSessionConfig) {
 
           if (current && currentAi && current.status === 'playing') {
             const prevHitStop = effectsRef.current.hitStopTicks;
-            const p1Input = keyboard.readInput();
+            const kbInput = keyboard.readInput();
+            const touchInput = touchRef.current?.readInput();
+            const p1Input = touchInput ? combinePlayerInputs(kbInput, touchInput) : kbInput;
             let result;
             if (current.readyTicksRemaining > 0) {
               // Deterministic 1.5s pre-round lock runs through stepMatch; AI stays idle until bell

@@ -385,4 +385,76 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('keeps virtual touch controls hidden on desktop, auto-enables them on touch input, and supports simultaneous stick + punch + touch pause', () => {
+    render(<App />);
+    navigateToRing({ difficulty: 'easy' });
+
+    // Desktop session: touch joystick and punch button remain hidden
+    expect(screen.queryByRole('application', { name: /8-way movement joystick/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^punch$/i })).not.toBeInTheDocument();
+
+    // First touch gesture auto-enables the mobile arcade controls
+    fireEvent.touchStart(window);
+
+    const joystick = screen.getByRole('application', { name: /8-way movement joystick/i });
+    const punchBtn = screen.getByRole('button', { name: /^punch$/i });
+    expect(joystick).toBeInTheDocument();
+    expect(punchBtn).toBeInTheDocument();
+
+    // Mock joystick bounds (120x120 centered at 60, 60) for pointer math
+    vi.spyOn(joystick, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 120,
+      height: 120,
+      right: 120,
+      bottom: 120,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+
+    // Helper to dispatch pointer events with coordinates & pointerId in jsdom (which lacks native PointerEvent)
+    const dispatchPointer = (
+      target: Element,
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      pointerId: number,
+      clientX = 0,
+      clientY = 0,
+    ) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+      Object.defineProperty(ev, 'pointerId', { value: pointerId });
+      fireEvent(target, ev);
+    };
+
+    // Wait out 1.5s READY — FIGHT!
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+
+    // Simultaneous multi-touch: pointer 1 drags stick up then forward while pointer 2 taps PUNCH repeatedly
+    dispatchPointer(joystick, 'pointerdown', 1, 60, 20);
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    dispatchPointer(joystick, 'pointermove', 1, 105, 60);
+
+    for (let i = 0; i < 20; i++) {
+      dispatchPointer(punchBtn, 'pointerdown', 2);
+      dispatchPointer(punchBtn, 'pointerup', 2);
+      act(() => {
+        vi.advanceTimersByTime(320);
+      });
+    }
+    dispatchPointer(joystick, 'pointerup', 1, 105, 60);
+
+    expect(Number(screen.getByTestId('score-left').textContent)).toBeGreaterThan(0);
+
+    // Touch pause button opens and closes Pause overlay cleanly
+    fireEvent.click(screen.getByRole('button', { name: /pause match/i }));
+    expect(screen.getByText(/^PAUSED$/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^resume$/i }));
+    expect(screen.queryByText(/^PAUSED$/i)).not.toBeInTheDocument();
+  });
 });

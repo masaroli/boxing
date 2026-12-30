@@ -4,11 +4,11 @@
 
 **Blocked by:** 06: Three-Screen Arcade Flow, 6-Boxer Roster & Match UX
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Virtual arcade controls remain hidden on desktop mouse/keyboard sessions and automatically appear when touch capability or touch input is detected
-- [ ] Classic virtual joystick supports smooth multi-touch dragging and quantizes direction cleanly to the exact 8-way classic movement contract (`-1 | 0 | 1` on X and Y) with a sensible deadzone
-- [ ] Dedicated single punch button supports simultaneous multi-touch alongside the joystick (moving while punching) without triggering browser scroll, zoom, or text selection
-- [ ] Portrait viewport places the ring cleanly above the joystick (bottom-left) and punch button (bottom-right) with zero overlap over the ring canvas; landscape viewport flanks the ring on the left and right edges
-- [ ] Mobile touch pause icon opens and closes the Pause menu cleanly on Screen 3
-- [ ] Automated tests verify 8-way stick quantization, simultaneous stick + punch touch input, and touch-auto-enable visibility behavior
+- [x] Virtual arcade controls remain hidden on desktop mouse/keyboard sessions and automatically appear when touch capability or touch input is detected
+- [x] Classic virtual joystick supports smooth multi-touch dragging and quantizes direction cleanly to the exact 8-way classic movement contract (`-1 | 0 | 1` on X and Y) with a sensible deadzone
+- [x] Dedicated single punch button supports simultaneous multi-touch alongside the joystick (moving while punching) without triggering browser scroll, zoom, or text selection
+- [x] Portrait viewport places the ring cleanly above the joystick (bottom-left) and punch button (bottom-right) with zero overlap over the ring canvas; landscape viewport flanks the ring on the left and right edges
+- [x] Mobile touch pause icon opens and closes the Pause menu cleanly on Screen 3
+- [x] Automated tests verify 8-way stick quantization, simultaneous stick + punch touch input, and touch-auto-enable visibility behavior
