@@ -5,6 +5,7 @@ import {
 } from '../src/engine/matchEngine';
 import {
   parseServerMessage,
+  SELECT_COUNTDOWN_SECONDS,
   serializeMessage,
   type MatchResult,
   type ServerMessage,
@@ -38,6 +39,9 @@ function createRoomWithClock(onMatchResult?: (result: MatchResult) => void) {
   let startCount = 0;
   let stopCount = 0;
 
+  let selectTimerRunning = false;
+  let selectTimerCallback: (() => void) | null = null;
+
   const room = new BoxingRoomCore({
     startLoop(onTick) {
       loopRunning = true;
@@ -49,6 +53,14 @@ function createRoomWithClock(onMatchResult?: (result: MatchResult) => void) {
       loopCallback = null;
       stopCount += 1;
     },
+    startSelectTimer(onSecond) {
+      selectTimerRunning = true;
+      selectTimerCallback = onSecond;
+    },
+    stopSelectTimer() {
+      selectTimerRunning = false;
+      selectTimerCallback = null;
+    },
     onMatchResult,
     seed: 7,
   });
@@ -56,6 +68,7 @@ function createRoomWithClock(onMatchResult?: (result: MatchResult) => void) {
   return {
     room,
     isLoopRunning: () => loopRunning,
+    isSelectTimerRunning: () => selectTimerRunning,
     getStartCount: () => startCount,
     getStopCount: () => stopCount,
     advanceTicks(count: number) {
@@ -64,7 +77,26 @@ function createRoomWithClock(onMatchResult?: (result: MatchResult) => void) {
         loopCallback();
       }
     },
+    advanceSelectSeconds(seconds: number) {
+      for (let i = 0; i < seconds; i++) {
+        if (!selectTimerCallback) break;
+        selectTimerCallback();
+      }
+    },
   };
+}
+
+function lockBothFighters(room: BoxingRoomCore, p1: FakeSocket, p2: FakeSocket, leftSkinId = '01', rightSkinId = '05') {
+  room.handleMessage(p1, serializeMessage({ type: 'select_lock', skinId: leftSkinId }));
+  room.handleMessage(p2, serializeMessage({ type: 'select_lock', skinId: rightSkinId }));
+}
+
+function latestRoomState(socket: FakeSocket) {
+  const found = [...socket.sent].reverse().find((m) => m.type === 'room_state');
+  if (!found || found.type !== 'room_state') {
+    throw new Error('No room_state sent to socket');
+  }
+  return found;
 }
 
 describe('BoxingRoomCore', () => {
@@ -82,8 +114,8 @@ describe('BoxingRoomCore', () => {
     expect(isLoopRunning()).toBe(false);
   });
 
-  it('assigns left/right seats, rejects a third client with ROOM_FULL without disrupting active players', () => {
-    const { room, isLoopRunning } = createRoomWithClock();
+  it('assigns left/right seats, enters selecting phase, and rejects a third client with ROOM_FULL', () => {
+    const { room, isLoopRunning, isSelectTimerRunning } = createRoomWithClock();
     expect(room.init('ABCD')).toBe(true);
     expect(room.init('ABCD')).toBe(false);
 
@@ -97,7 +129,13 @@ describe('BoxingRoomCore', () => {
 
     expect(room.connect(p2)).toBe('right');
     expect(p2.sent[0]).toMatchObject({ type: 'welcome', roomCode: 'ABCD', seat: 'right' });
-    expect(isLoopRunning()).toBe(true);
+    expect(isSelectTimerRunning()).toBe(true);
+    expect(isLoopRunning()).toBe(false);
+
+    const selectState = latestRoomState(p1);
+    expect(selectState.phase).toBe('selecting');
+    expect(selectState.selectSecondsRemaining).toBe(SELECT_COUNTDOWN_SECONDS);
+    expect(selectState.seats.left.cursorSkinId).not.toBe(selectState.seats.right.cursorSkinId);
 
     // Third player gets ROOM_FULL; active players remain open and undisturbed
     expect(room.connect(p3)).toBeNull();
@@ -107,7 +145,100 @@ describe('BoxingRoomCore', () => {
     ]);
     expect(p1.closed).toBe(false);
     expect(p2.closed).toBe(false);
+    expect(isSelectTimerRunning()).toBe(true);
+  });
+
+  it('syncs nicknames and cursors live, enforces first-to-lock, nudges rival hovering same skin, and starts bout when both lock', () => {
+    const { room, isLoopRunning, isSelectTimerRunning } = createRoomWithClock();
+    room.init('SEL1');
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2);
+
+    // Both players set nicknames and move cursors to skin '03'
+    room.handleMessage(p1, serializeMessage({ type: 'set_nickname', nickname: '  martin!! ' }));
+    room.handleMessage(p2, serializeMessage({ type: 'set_nickname', nickname: 'rival_2' }));
+    room.handleMessage(p1, serializeMessage({ type: 'select_cursor', skinId: '03' }));
+    room.handleMessage(p2, serializeMessage({ type: 'select_cursor', skinId: '03' }));
+
+    expect(latestRoomState(p2).seats.left).toMatchObject({
+      nickname: 'MARTIN',
+      cursorSkinId: '03',
+      lockedSkinId: null,
+    });
+    expect(latestRoomState(p1).seats.right).toMatchObject({
+      nickname: 'RIVAL_2',
+      cursorSkinId: '03',
+      lockedSkinId: null,
+    });
+
+    // P1 locks '03' first -> claims '03' and automatically nudges P2 off '03' to a contrasting fighter!
+    room.handleMessage(p1, serializeMessage({ type: 'select_lock', skinId: '03' }));
+    const afterP1Lock = latestRoomState(p2);
+    expect(afterP1Lock.seats.left.lockedSkinId).toBe('03');
+    expect(afterP1Lock.seats.right.lockedSkinId).toBeNull();
+    expect(afterP1Lock.seats.right.cursorSkinId).not.toBe('03');
+
+    // P2 attempting to hover or lock claimed '03' is ignored by server authority
+    room.handleMessage(p2, serializeMessage({ type: 'select_lock', skinId: '03' }));
+    expect(latestRoomState(p2).seats.right.lockedSkinId).toBeNull();
+
+    // P2 locks '04' -> both locked -> select timer stops and 60 Hz bout starts with '03' vs '04'
+    room.handleMessage(p2, serializeMessage({ type: 'select_lock', skinId: '04' }));
+    expect(isSelectTimerRunning()).toBe(false);
     expect(isLoopRunning()).toBe(true);
+    expect(latestRoomState(p1)).toMatchObject({
+      phase: 'playing',
+      leftSkinId: '03',
+      rightSkinId: '04',
+    });
+  });
+
+  it('auto-locks unlocked players onto their highlighted fighters when the 20s select countdown hits 0', () => {
+    const { room, isLoopRunning, isSelectTimerRunning, advanceSelectSeconds } = createRoomWithClock();
+    room.init('AUTO');
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2);
+
+    // Both highlight the exact same skin '02' without locking
+    room.handleMessage(p1, serializeMessage({ type: 'select_cursor', skinId: '02' }));
+    room.handleMessage(p2, serializeMessage({ type: 'select_cursor', skinId: '02' }));
+
+    advanceSelectSeconds(19);
+    expect(latestRoomState(p1).phase).toBe('selecting');
+    expect(latestRoomState(p1).selectSecondsRemaining).toBe(1);
+    expect(isLoopRunning()).toBe(false);
+
+    // 20th second auto-locks both with strictly distinct skins and starts the match
+    advanceSelectSeconds(1);
+    expect(isSelectTimerRunning()).toBe(false);
+    expect(isLoopRunning()).toBe(true);
+
+    const playingState = latestRoomState(p1);
+    expect(playingState.phase).toBe('playing');
+    expect(playingState.leftSkinId).toBe('02');
+    expect(playingState.rightSkinId).not.toBe('02');
+  });
+
+  it('stops select timer and notifies remaining player with opponentLeft when rival disconnects during Character Select', () => {
+    const { room, isSelectTimerRunning, isLoopRunning } = createRoomWithClock();
+    room.init('LEFT');
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2);
+    expect(isSelectTimerRunning()).toBe(true);
+
+    room.disconnect(p2);
+    expect(isSelectTimerRunning()).toBe(false);
+    expect(isLoopRunning()).toBe(false);
+    expect(latestRoomState(p1)).toMatchObject({
+      opponentLeft: true,
+      connectedSeats: ['left'],
+    });
   });
 
   it('steps at 60 Hz, runs 90-tick READY lock with bell event, and broadcasts 30 Hz snapshots', () => {
@@ -117,6 +248,7 @@ describe('BoxingRoomCore', () => {
     const p2 = new FakeSocket();
     room.connect(p1);
     room.connect(p2);
+    lockBothFighters(room, p1, p2);
 
     // Initial snapshot at tick 0 is sent on match start
     const initialSnapshots = p1.sent.filter((m) => m.type === 'snapshot');
@@ -139,7 +271,7 @@ describe('BoxingRoomCore', () => {
     expect(bellEvents).toHaveLength(1);
   });
 
-  it('applies sequenced client inputs, reaches a bout outcome, emits MatchResult, and stops the loop', () => {
+  it('applies sequenced client inputs, reaches a bout outcome, emits MatchResult with nicknames, and stops the loop', () => {
     const onMatchResult = vi.fn();
     const { room, advanceTicks, isLoopRunning } = createRoomWithClock(onMatchResult);
     room.init('K9M2');
@@ -147,6 +279,8 @@ describe('BoxingRoomCore', () => {
     const p2 = new FakeSocket();
     room.connect(p1);
     room.connect(p2);
+    room.handleMessage(p1, serializeMessage({ type: 'set_nickname', nickname: 'MAC' }));
+    lockBothFighters(room, p1, p2, '02', '06');
 
     // Wait out ready lock
     advanceTicks(READY_LOCK_TICKS);
@@ -182,7 +316,13 @@ describe('BoxingRoomCore', () => {
     expect(isLoopRunning()).toBe(false);
     expect(onMatchResult).toHaveBeenCalledTimes(1);
     const result: MatchResult = onMatchResult.mock.calls[0][0];
-    expect(result.roomCode).toBe('K9M2');
+    expect(result).toMatchObject({
+      roomCode: 'K9M2',
+      leftSkinId: '02',
+      rightSkinId: '06',
+      leftNickname: 'MAC',
+      rightNickname: 'P2',
+    });
     expect(result.durationTicks).toBeGreaterThan(0);
 
     const p1End = p1.sent.find((m) => m.type === 'match_end');
@@ -201,6 +341,7 @@ describe('BoxingRoomCore', () => {
     const p2 = new FakeSocket();
     room.connect(p1);
     room.connect(p2);
+    lockBothFighters(room, p1, p2);
     expect(isLoopRunning()).toBe(true);
 
     room.disconnect(p1);
@@ -218,17 +359,17 @@ describe('BoxingRoomCore', () => {
   });
 
   it('preserves Quickmatch preferredSeat even when right arrives before left', () => {
-    const { room, isLoopRunning } = createRoomWithClock();
+    const { room, isSelectTimerRunning } = createRoomWithClock();
     room.init('P2R8');
     const p2 = new FakeSocket();
     const p1 = new FakeSocket();
 
     expect(room.connect(p2, 'right')).toBe('right');
     expect(p2.sent[0]).toMatchObject({ type: 'welcome', seat: 'right', phase: 'waiting' });
-    expect(isLoopRunning()).toBe(false);
+    expect(isSelectTimerRunning()).toBe(false);
 
     expect(room.connect(p1, 'left')).toBe('left');
     expect(p1.sent[0]).toMatchObject({ type: 'welcome', seat: 'left' });
-    expect(isLoopRunning()).toBe(true);
+    expect(isSelectTimerRunning()).toBe(true);
   });
 });

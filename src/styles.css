@@ -1021,3 +1021,72 @@ button {
   color: #f87171;
   text-align: center;
 }
+
+/* Ticket 04: Live 2-Player Online Character Select & HUD Player Names */
+.select-screen--online {
+  position: relative;
+}
+
+.hero-player-label {
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.08rem 0.35rem;
+  border-radius: 3px;
+  background: rgba(5, 8, 17, 0.72);
+}
+
+.hero-player-label--p1 {
+  color: #7dd3fc;
+}
+
+.hero-player-label--p2 {
+  color: #fca5a5;
+}
+
+.hero-vs--online {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.select-countdown {
+  min-width: 30px;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.85rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: #fde047;
+  background: rgba(5, 8, 17, 0.88);
+  border: 2px solid #fde047;
+  border-radius: 4px;
+}
+
+.select-countdown--urgent {
+  color: #ffffff;
+  background: #b91c1c;
+  border-color: #fca5a5;
+}
+
+.tile-badge--right {
+  left: auto;
+  right: 4px;
+}
+
+.online-select-overlay {
+  z-index: 10;
+}
+
+.hud-tag--name {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -7,14 +7,17 @@ import type {
 import {
   DEFAULT_ONLINE_LEFT_SKIN_ID,
   DEFAULT_ONLINE_RIGHT_SKIN_ID,
+  EMPTY_ROOM_SEATS,
   normalizeRoomCode,
   parseQueueServerMessage,
   parseServerMessage,
+  sanitizeNickname,
   serializeMessage,
   type MatchResult,
   type QueueErrorCode,
   type RoomErrorCode,
   type RoomPhase,
+  type RoomSeatsSnapshot,
 } from './protocol';
 
 export type OnlineConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error' | 'closed';
@@ -30,6 +33,9 @@ export interface OnlineSessionState {
   readonly connectedSeats: readonly FighterSide[];
   readonly leftSkinId: string;
   readonly rightSkinId: string;
+  readonly seats: RoomSeatsSnapshot;
+  readonly selectSecondsRemaining: number | null;
+  readonly opponentLeft: boolean;
   readonly matchState: MatchState | null;
   readonly matchResult: MatchResult | null;
   readonly errorCode: OnlineErrorCode | null;
@@ -40,6 +46,9 @@ export interface OnlineClient {
   getState(): OnlineSessionState;
   subscribe(listener: (state: OnlineSessionState) => void): () => void;
   onEvents(listener: (events: readonly MatchEvent[]) => void): () => void;
+  setNickname(nickname: string): void;
+  selectCursor(skinId: string): void;
+  lockFighter(skinId: string): void;
   startQuickmatch(): void;
   cancelQuickmatch(): void;
   createRoom(): Promise<string | null>;
@@ -81,6 +90,9 @@ export const INITIAL_ONLINE_SESSION_STATE: OnlineSessionState = {
   connectedSeats: [],
   leftSkinId: DEFAULT_ONLINE_LEFT_SKIN_ID,
   rightSkinId: DEFAULT_ONLINE_RIGHT_SKIN_ID,
+  seats: EMPTY_ROOM_SEATS,
+  selectSecondsRemaining: null,
+  opponentLeft: false,
   matchState: null,
   matchResult: null,
   errorCode: null,
@@ -123,6 +135,7 @@ export function createWebSocketOnlineClient(
   let state: OnlineSessionState = INITIAL_ONLINE_SESSION_STATE;
   let socket: ClientWebSocketLike | null = null;
   let queueSocket: ClientWebSocketLike | null = null;
+  let currentNickname = '';
   let connectionGeneration = 0;
   let seq = 0;
   let lastSentInput: PlayerInput | null = null;
@@ -227,6 +240,9 @@ export function createWebSocketOnlineClient(
             errorCode: null,
             errorMessage: null,
           });
+          if (currentNickname && ws.readyState === WS_OPEN) {
+            ws.send(serializeMessage({ type: 'set_nickname', nickname: currentNickname }));
+          }
           break;
 
         case 'room_state':
@@ -237,6 +253,9 @@ export function createWebSocketOnlineClient(
             connectedSeats: msg.connectedSeats,
             leftSkinId: msg.leftSkinId,
             rightSkinId: msg.rightSkinId,
+            seats: msg.seats,
+            selectSecondsRemaining: msg.selectSecondsRemaining,
+            opponentLeft: msg.opponentLeft,
           });
           break;
 
@@ -319,6 +338,33 @@ export function createWebSocketOnlineClient(
       return () => {
         eventListeners.delete(listener);
       };
+    },
+
+    setNickname(nickname: string): void {
+      const cleaned = sanitizeNickname(nickname);
+      if (cleaned === currentNickname) return;
+      currentNickname = cleaned;
+      if (
+        socket &&
+        socket.readyState === WS_OPEN &&
+        (state.phase === 'waiting' || state.phase === 'selecting')
+      ) {
+        socket.send(serializeMessage({ type: 'set_nickname', nickname: cleaned }));
+      }
+    },
+
+    selectCursor(skinId: string): void {
+      if (!socket || socket.readyState !== WS_OPEN || state.phase !== 'selecting') {
+        return;
+      }
+      socket.send(serializeMessage({ type: 'select_cursor', skinId }));
+    },
+
+    lockFighter(skinId: string): void {
+      if (!socket || socket.readyState !== WS_OPEN || state.phase !== 'selecting') {
+        return;
+      }
+      socket.send(serializeMessage({ type: 'select_lock', skinId }));
     },
 
     startQuickmatch(): void {

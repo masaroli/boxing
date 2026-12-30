@@ -47,20 +47,33 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
  * In-memory bridge connecting createWebSocketOnlineClient directly to real BoxingRoomCore instances.
  */
 function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void) {
-  const rooms = new Map<string, { core: BoxingRoomCore; tick: (() => void) | null }>();
+  const rooms = new Map<
+    string,
+    { core: BoxingRoomCore; tick: (() => void) | null; selectTick: (() => void) | null }
+  >();
   let nextCodeIndex = 0;
   const allocatedCodes = ['ABCD', 'WXYZ', 'K9M2', 'R7T8'];
 
   const getOrCreateEntry = (code: string) => {
     let entry = rooms.get(code);
     if (!entry) {
-      const box = { tick: null as (() => void) | null, core: null as unknown as BoxingRoomCore };
+      const box = {
+        tick: null as (() => void) | null,
+        selectTick: null as (() => void) | null,
+        core: null as unknown as BoxingRoomCore,
+      };
       box.core = new BoxingRoomCore({
         startLoop(onTick) {
           box.tick = onTick;
         },
         stopLoop() {
           box.tick = null;
+        },
+        startSelectTimer(onSecond) {
+          box.selectTick = onSecond;
+        },
+        stopSelectTimer() {
+          box.selectTick = null;
         },
         onMatchResult,
         seed: 11,
@@ -177,7 +190,16 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
     }
   };
 
-  return { makeClient, advanceRoomTicks };
+  const advanceSelectSeconds = (code: string, seconds: number) => {
+    const entry = rooms.get(code);
+    if (!entry) return;
+    for (let i = 0; i < seconds; i++) {
+      if (!entry.selectTick) break;
+      entry.selectTick();
+    }
+  };
+
+  return { makeClient, advanceRoomTicks, advanceSelectSeconds };
 }
 
 describe('Online Room End-to-End Flow', () => {
@@ -225,11 +247,19 @@ describe('Online Room End-to-End Flow', () => {
     expect(screen.getByTestId('online-room-code')).toHaveTextContent('ABCD');
     expect(screen.getByText(/waiting for rival/i)).toBeInTheDocument();
 
-    // Guest joins room ABCD -> match starts with READY — FIGHT!
+    // Guest joins room ABCD -> both enter live 2-player Character Select lobby
     await act(async () => {
       await p2Client.joinRoom('ABCD');
       await Promise.resolve();
       await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('select-countdown')).toHaveTextContent('20');
+
+    // Both players lock in fighters -> match starts with READY — FIGHT!
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /lock fighter/i }));
+      p2Client.lockFighter('05');
     });
 
     expect(screen.getByTestId('ring-canvas')).toBeInTheDocument();
@@ -291,6 +321,11 @@ describe('Online Room End-to-End Flow', () => {
       await p2Client.joinRoom('ABCD');
       await Promise.resolve();
       await Promise.resolve();
+    });
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /lock fighter/i }));
+      p2Client.lockFighter('05');
     });
 
     // Clear READY lock, walk P1 up to idle P2 and angle slightly off-center to slip past passive glove guard
@@ -500,7 +535,7 @@ describe('Online Room End-to-End Flow', () => {
     expect(screen.getByTestId('invite-gate-badge')).toHaveTextContent('JOINING ROOM ABCD');
     expect(audioEngine.unlock).not.toHaveBeenCalled();
 
-    // Tapping PRESS START unlocks Web Audio, clears ?room=, and connects straight into room ABCD
+    // Tapping PRESS START unlocks Web Audio, clears ?room=, and connects straight into room ABCD's 2P Character Select
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /press start/i }));
       await Promise.resolve();
@@ -509,6 +544,12 @@ describe('Online Room End-to-End Flow', () => {
 
     expect(audioEngine.unlock).toHaveBeenCalledTimes(1);
     expect(window.location.search).toBe('');
+    expect(screen.getByTestId('select-countdown')).toHaveTextContent('20');
+
+    act(() => {
+      hostClient.lockFighter('01');
+      fireEvent.click(screen.getByRole('button', { name: /lock fighter/i }));
+    });
     expect(screen.getByTestId('ring-canvas')).toBeInTheDocument();
 
     act(() => {
@@ -517,7 +558,7 @@ describe('Online Room End-to-End Flow', () => {
     });
   });
 
-  it('Quickmatch searches with a live elapsed timer, cancels cleanly, and pairs two searchers into a live bout', async () => {
+  it('Quickmatch searches with a live elapsed timer, cancels cleanly, and pairs two searchers into live 2P Character Select', async () => {
     const server = createInMemoryRoomServer();
     const p1Client = server.makeClient();
     const p2Client = server.makeClient();
@@ -543,7 +584,7 @@ describe('Online Room End-to-End Flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
     expect(screen.getByRole('button', { name: /quickmatch/i })).toBeInTheDocument();
 
-    // Re-enter Quickmatch with both players -> pairs into allocated room and launches bout
+    // Re-enter Quickmatch with both players -> pairs into allocated room and enters live Character Select
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /quickmatch/i }));
       await Promise.resolve();
@@ -554,10 +595,144 @@ describe('Online Room End-to-End Flow', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByTestId('ring-canvas')).toBeInTheDocument();
-    expect(screen.getByText(/ready — fight!/i)).toBeInTheDocument();
+    expect(screen.getByTestId('select-countdown')).toHaveTextContent('20');
     expect(p1Client.getState().seat).toBe('left');
     expect(p2Client.getState().seat).toBe('right');
+
+    // Lock both -> enters live ring
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /lock fighter/i }));
+      p2Client.lockFighter('05');
+    });
+    expect(screen.getByTestId('ring-canvas')).toBeInTheDocument();
+    expect(screen.getByText(/ready — fight!/i)).toBeInTheDocument();
+
+    act(() => {
+      p1Client.disconnect();
+      p2Client.disconnect();
+    });
+  });
+
+  it('Live 2P Character Select syncs nicknames & cursors, disables rival-locked tile, auto-locks at 0s, and shows player names above scores', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+    p2Client.setNickname('TYSON');
+
+    render(<App onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    fireEvent.change(screen.getByLabelText(/nickname/i), { target: { value: 'MARTIN' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Both nicknames show in the Hero VS stage
+    expect(screen.getByTestId('online-hero-left')).toHaveTextContent('MARTIN');
+    expect(screen.getByTestId('online-hero-right')).toHaveTextContent('TYSON');
+
+    // P1 moves cursor right to RED SPIKE ('02'), rival locks RED SPIKE first -> tile disabled & P1 nudged off
+    act(() => {
+      fireEvent.keyDown(window, { key: 'ArrowRight' });
+    });
+    expect(screen.getByTestId('online-hero-left')).toHaveTextContent('RED SPIKE');
+
+    act(() => {
+      p2Client.lockFighter('02');
+    });
+    expect(screen.getByRole('option', { name: /red spike/i })).toBeDisabled();
+    expect(screen.getByTestId('online-hero-left')).not.toHaveTextContent('RED SPIKE');
+
+    // 20-second server countdown ticks down and auto-locks P1 at 0 -> enters ring with both player names on HUD!
+    act(() => {
+      server.advanceSelectSeconds('ABCD', 19);
+    });
+    expect(screen.getByTestId('select-countdown')).toHaveTextContent('1');
+
+    act(() => {
+      server.advanceSelectSeconds('ABCD', 1);
+    });
+
+    expect(screen.getByTestId('ring-canvas')).toBeInTheDocument();
+    expect(screen.getByTestId('hud-name-left')).toHaveTextContent('MARTIN');
+    expect(screen.getByTestId('hud-name-right')).toHaveTextContent('TYSON');
+
+    act(() => {
+      p1Client.disconnect();
+      p2Client.disconnect();
+    });
+  });
+
+  it('shows OPPONENT LEFT overlay during online Character Select when rival disconnects and lets player return to lobby', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+
+    render(<App onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('select-countdown')).toHaveTextContent('20');
+
+    act(() => {
+      p2Client.disconnect();
+    });
+
+    expect(screen.getByText('OPPONENT LEFT')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /online lobby/i }));
+    expect(screen.getByRole('button', { name: /create room/i })).toBeInTheDocument();
+  });
+
+  it('uses mobile two-tap selection (1st tap highlights with SELECT pill, 2nd tap locks) in online Character Select', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+
+    render(<App onlineClient={p1Client} />);
+    // Trigger live touch detection so touchEnabled becomes true
+    fireEvent(window, new Event('touchstart'));
+
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const rustyTile = screen.getByRole('option', { name: /rusty/i });
+    // Synthetic mouseenter on touch must NOT pre-select Rusty
+    fireEvent.mouseEnter(rustyTile);
+    expect(p1Client.getState().seats.left.lockedSkinId).toBeNull();
+
+    // 1st tap highlights Rusty with SELECT pill without locking
+    fireEvent.click(rustyTile);
+    expect(rustyTile).toHaveTextContent('SELECT');
+    expect(p1Client.getState().seats.left.lockedSkinId).toBeNull();
+
+    // 2nd tap confirms lock on Rusty
+    fireEvent.click(rustyTile);
+    expect(p1Client.getState().seats.left.lockedSkinId).toBe('03');
 
     act(() => {
       p1Client.disconnect();
