@@ -70,16 +70,16 @@ Build a browser-based solo boxing game (`boxing` v1) that faithfully captures At
   - AI opponent automatically receives a contrasting fighter skin distinct from the player's selection.
 - **16-Bit Pixel-Art Rendering Module**:
   - Logical low-resolution integer-scaled Canvas 2D surface with nearest-neighbor crisp pixel scaling.
-  - Hand-crafted indexed/palette-swappable top-down pixel-art sprite frames covering idle, walk, left/right jab, left/right power punch, hit recoil, and KO collapse so any skin/hair/glove palette swaps cleanly with shading and highlights intact.
-  - Classic 16-bit arcade ring: textured canvas mat, flexing red/white/blue ropes responding to rope-bounce events, padded corner posts, dark stadium apron vignette, subtle overhead spotlight, hit sparks, brief hit-stop/screen-shake, and 60s Batman-style jagged comic starburst overlays for `"Flurry!"`, `"Outclassing!"`, and `"Dominating!"`.
+  - Hand-crafted indexed/palette-swappable top-down pixel-art sprite frames covering idle, walk, left/right jab, left/right power punch, block, hit recoil, and KO collapse so any skin/hair/glove palette swaps cleanly with shading and highlights intact.
+  - Approved Variant D 16-bit arcade ring (`prototype/ticket-02-visual-direction`): uniform `#77c2de` intro-blue apron, textured light-canvas mat, flexing red/white/blue ropes responding to rope-bounce events, blue/red padded corner posts, hit sparks, brief hit-stop/screen-shake, and 60s Batman-style jagged comic starburst overlays for `"Flurry!"`, `"Outclassing!"`, and `"Dominating!"`.
 - **Visual Prototype Checkpoint**:
-  - Before full art and UI integration, deliver an interactive browser visual prototype comparing 16-bit sprite/ring treatments and 3-screen arcade UI variations so the user reviews and signs off on visual craft first.
-- **Three-Screen React Shell & Mobile Controls**:
-  - Screen 1 (Title / Intro): `"PRESS START / TAP TO PLAY"` audio unlock gate transitioning into a 25-second animated arcade intro with a Skip/Play control straight to Screen 2.
-  - Screen 2 (Character Select): 6 predefined boxers with live animated top-down preview, Easy/Normal/Hard AI selector, and Start Bout trigger.
-  - Screen 3 (Gameplay): Ring canvas, retro pixel HUD (scores + 1:00 clock), `"READY — FIGHT!"` banner, Pause overlay (`Esc` / `P` / mobile pause icon with Resume, Rematch, Main Screen), and End overlay (`"YOU WIN"` / `"YOU LOSE"` / `"DRAW"`, final score, Rematch, Main Screen).
-  - Responsive touch controls: auto-enable on touch detection and hide on desktop; classic 8-way virtual joystick + single punch button + pause button positioned below the ring in portrait and flanking the ring in landscape.
-  - Persist mute preference, last selected boxer, and last selected difficulty in `localStorage`.
+  - Completed and signed off via Variant D (`prototype/ticket-02-visual-direction`, commit `d54229f`).
+- **Three-Screen React Shell & Mobile Controls (9:16 Arcade Layout)**:
+  - Screen 1 (Title / Intro): Super Punch-Out!!-inspired 9:16 pixel-art scene (`"BOXING"` + `"TRAP YOUR RIVAL ON THE ROPES"` above the animated flashing crowd) with flashing pure-pixel `"PRESS START"` unlocking audio and revealing the centered pixel-art menu (`SELECT CHARACTER`, `OPTIONS` with `AUDIO` + `DIFFICULTY: EASY/NORMAL/HARD`, `BACK`) plus top-right classic pixel sound icon.
+  - Screen 2 (Character Select): Borderless Hero VS matchup on top (large front-facing 16-bit avatars anchored flush to the bottom edge) + 3×2 roster of 6 predefined boxers (`BUZZSAW`, `RED SPIKE`, `RUSTY`, `SLICK`, `VIPER`, `RONIN`) with two-step `P1 → CPU` selection (strictly distinct skins, CPU defaults to a contrasting fighter) and arrow-key + pointer controls.
+  - Screen 3 (Gameplay): Uniform `#77c2de` intro-blue background, large unboxed P1/CPU score numerals, centered gold 1:00 clock + Pause/Sound controls, near-full-width square ring canvas, `"READY — FIGHT!"` banner, Pause overlay (`Esc` / `P` / Pause button with Resume, Rematch, Main Screen), and End overlay (`"YOU WIN"` / `"YOU LOSE"` / `"DRAW"`, final score, Rematch, Main Screen).
+  - Responsive touch controls: auto-enable on touch detection and hide on desktop; classic 8-way virtual joystick + single `PUNCH` button positioned directly below the ring in portrait and flanking the ring in landscape.
+  - Persist mute preference, last selected boxer(s), and last selected difficulty in `localStorage`.
 - **Procedural Web Audio Module**:
   - Zero external audio assets; synthesizes all SFX (bell, jab snap, heavy 2-pt thud, glove block, rope thump, escalating milestone stings, KO fanfare, menu blips) and the 25-second Street Fighter II-inspired arcade intro soundtrack using Web Audio API oscillators, noise buffers, and envelopes.
   - Unlocks cleanly on the `"PRESS START"` user gesture, stops/fades cleanly when skipping or navigating away, and respects the persistent mute toggle.
