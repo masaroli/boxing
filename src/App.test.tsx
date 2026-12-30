@@ -9,12 +9,16 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
     fillStyle: '',
     strokeStyle: '',
     lineWidth: 1,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
     fillRect: vi.fn(),
     strokeRect: vi.fn(),
+    fillText: vi.fn(),
   } as unknown as CanvasRenderingContext2D;
 }
 
-describe('App playable ring tracer bullet', () => {
+describe('App playable ring with classic combat and hit-streak callouts', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createMockCanvasContext());
@@ -25,7 +29,7 @@ describe('App playable ring tracer bullet', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders an integer-scaled ring canvas, 0-0 scores, and 1:00 clock, then scores punches via keyboard and ends on 50pt KO', () => {
+  it('blocks straight-ahead punches into the opponent guard and scores clean angled punches up to 50pt KO', () => {
     render(<App />);
 
     const canvas = screen.getByTestId('ring-canvas') as HTMLCanvasElement;
@@ -42,24 +46,44 @@ describe('App playable ring tracer bullet', () => {
     expect(screen.getByTestId('score-right')).toHaveTextContent('0');
     expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
 
-    // Walk left boxer into close range using ArrowRight
+    // Walk straight into range (dy = 0) and punch -> passively blocked by opponent's resting gloves
     fireEvent.keyDown(window, { code: 'ArrowRight' });
     act(() => {
-      vi.advanceTimersByTime(1100);
+      vi.advanceTimersByTime(650);
     });
     fireEvent.keyUp(window, { code: 'ArrowRight' });
 
-    expect(screen.getByTestId('match-clock')).not.toHaveTextContent('1:00');
+    fireEvent.keyDown(window, { code: 'Space' });
+    fireEvent.keyUp(window, { code: 'Space' });
+    act(() => {
+      vi.advanceTimersByTime(360);
+    });
+    expect(screen.getByTestId('score-left')).toHaveTextContent('0');
 
-    // Throw repeated fast punch taps with Space until 50-point KO (verifies sub-frame taps are latched)
-    for (let i = 0; i < 30; i++) {
+    // Weave slightly up around the guard so punches slip through cleanly
+    fireEvent.keyDown(window, { code: 'ArrowUp' });
+    act(() => {
+      vi.advanceTimersByTime(110);
+    });
+    fireEvent.keyUp(window, { code: 'ArrowUp' });
+
+    // Hold ArrowRight while firing Space so attacker follows knockback to 50-point KO
+    let sawFlurryCallout = false;
+    fireEvent.keyDown(window, { code: 'ArrowRight' });
+    for (let i = 0; i < 40; i++) {
       fireEvent.keyDown(window, { code: 'Space' });
       fireEvent.keyUp(window, { code: 'Space' });
       act(() => {
         vi.advanceTimersByTime(360);
       });
+      const callout = screen.queryByTestId('streak-callout');
+      if (callout?.textContent === 'Flurry!') {
+        sawFlurryCallout = true;
+      }
     }
+    fireEvent.keyUp(window, { code: 'ArrowRight' });
 
+    expect(sawFlurryCallout).toBe(true);
     expect(screen.getByTestId('score-left')).toHaveTextContent('50');
     expect(screen.getByRole('status')).toHaveTextContent(/K\.O\./i);
 
@@ -81,26 +105,37 @@ describe('App playable ring tracer bullet', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/draw/i);
   });
 
-  it('supports WASD movement and J / Enter punch keys to land a 1-point long jab', () => {
+  it('supports WASD movement and J / Enter punch keys to land angled 1-point long jabs', () => {
     render(<App />);
 
-    // Move into long jab range (~33px away from opponent) using KeyD
+    // Angle slightly up around opponent's guard and move into long jab range
+    fireEvent.keyDown(window, { code: 'KeyW' });
+    act(() => {
+      vi.advanceTimersByTime(110);
+    });
+    fireEvent.keyUp(window, { code: 'KeyW' });
+
     fireEvent.keyDown(window, { code: 'KeyD' });
     act(() => {
       vi.advanceTimersByTime(560);
     });
     fireEvent.keyUp(window, { code: 'KeyD' });
 
-    // Fast tap KeyJ
+    // Fast tap KeyJ -> 1pt jab (knocks defender back 6px)
     fireEvent.keyDown(window, { code: 'KeyJ' });
     fireEvent.keyUp(window, { code: 'KeyJ' });
     act(() => {
       vi.advanceTimersByTime(360);
     });
-
     expect(screen.getByTestId('score-left')).toHaveTextContent('1');
 
-    // Fast tap Enter
+    // Step slightly forward to close knockback and tap Enter -> 2nd jab
+    fireEvent.keyDown(window, { code: 'KeyD' });
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    fireEvent.keyUp(window, { code: 'KeyD' });
+
     fireEvent.keyDown(window, { code: 'Enter' });
     fireEvent.keyUp(window, { code: 'Enter' });
     act(() => {

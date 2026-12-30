@@ -8,26 +8,42 @@ import {
   TICK_RATE,
   type MatchOutcome,
   type MatchState,
+  type StreakColor,
+  type StreakLabel,
 } from './engine/matchEngine';
 import { createKeyboardController, type KeyboardController } from './input/keyboardInput';
-import { renderPlaceholderRing } from './renderer/placeholderRenderer';
+import {
+  EMPTY_RING_EFFECTS,
+  renderPlaceholderRing,
+  stepRingEffects,
+  type RingEffectsState,
+} from './renderer/placeholderRenderer';
 
 const FIXED_STEP_MS = 1000 / TICK_RATE;
 const MAX_FRAME_DELTA_MS = 100;
+
+export interface ActiveCalloutBadge {
+  readonly label: StreakLabel;
+  readonly color: StreakColor;
+}
 
 export interface HudSnapshot {
   readonly leftScore: number;
   readonly rightScore: number;
   readonly displaySeconds: number;
   readonly outcome: MatchOutcome | null;
+  readonly callout: ActiveCalloutBadge | null;
 }
 
-function toHudSnapshot(state: MatchState): HudSnapshot {
+function toHudSnapshot(state: MatchState, effects: RingEffectsState): HudSnapshot {
   return {
     leftScore: state.left.score,
     rightScore: state.right.score,
     displaySeconds: Math.ceil(state.ticksRemaining / TICK_RATE),
     outcome: state.outcome,
+    callout: effects.callout
+      ? { label: effects.callout.label, color: effects.callout.color }
+      : null,
   };
 }
 
@@ -44,7 +60,9 @@ function isSameHud(a: HudSnapshot, b: HudSnapshot): boolean {
     a.leftScore === b.leftScore &&
     a.rightScore === b.rightScore &&
     a.displaySeconds === b.displaySeconds &&
-    isSameOutcome(a.outcome, b.outcome)
+    isSameOutcome(a.outcome, b.outcome) &&
+    a.callout?.label === b.callout?.label &&
+    a.callout?.color === b.callout?.color
   );
 }
 
@@ -63,8 +81,9 @@ export function useMatchSession() {
     matchRef.current = createMatch({ seed: 1 });
   }
 
+  const effectsRef = useRef<RingEffectsState>(EMPTY_RING_EFFECTS);
   const accumulatorRef = useRef(0);
-  const lastHudRef = useRef<HudSnapshot>(toHudSnapshot(matchRef.current));
+  const lastHudRef = useRef<HudSnapshot>(toHudSnapshot(matchRef.current, effectsRef.current));
   const keyboardRef = useRef<KeyboardController | null>(null);
 
   const [hud, setHud] = useState<HudSnapshot>(() => lastHudRef.current);
@@ -73,9 +92,11 @@ export function useMatchSession() {
   const resetMatch = useCallback(() => {
     const currentSeed = matchRef.current?.seed ?? 1;
     const fresh = createMatch({ seed: (currentSeed + 1) >>> 0 });
-    const freshHud = toHudSnapshot(fresh);
+    const freshEffects = EMPTY_RING_EFFECTS;
+    const freshHud = toHudSnapshot(fresh, freshEffects);
 
     matchRef.current = fresh;
+    effectsRef.current = freshEffects;
     accumulatorRef.current = 0;
     lastHudRef.current = freshHud;
     keyboardRef.current?.reset();
@@ -83,7 +104,7 @@ export function useMatchSession() {
 
     const ctx = canvasRef.current?.getContext('2d');
     if (ctx) {
-      renderPlaceholderRing(ctx, fresh);
+      renderPlaceholderRing(ctx, fresh, freshEffects);
     }
   }, []);
 
@@ -99,7 +120,7 @@ export function useMatchSession() {
 
     const ctx = canvasRef.current?.getContext('2d') ?? null;
     if (ctx && matchRef.current) {
-      renderPlaceholderRing(ctx, matchRef.current);
+      renderPlaceholderRing(ctx, matchRef.current, effectsRef.current);
     }
 
     let rafId = 0;
@@ -119,6 +140,9 @@ export function useMatchSession() {
           const p1Input = keyboard.readInput();
           const result = stepMatch(current, p1Input, IDLE_INPUT);
           matchRef.current = result.state;
+          effectsRef.current = stepRingEffects(effectsRef.current, result.events);
+        } else {
+          effectsRef.current = stepRingEffects(effectsRef.current, []);
         }
         accumulatorRef.current -= FIXED_STEP_MS;
       }
@@ -126,10 +150,10 @@ export function useMatchSession() {
       const current = matchRef.current;
       if (current) {
         if (ctx) {
-          renderPlaceholderRing(ctx, current);
+          renderPlaceholderRing(ctx, current, effectsRef.current);
         }
 
-        const nextHud = toHudSnapshot(current);
+        const nextHud = toHudSnapshot(current, effectsRef.current);
         if (!isSameHud(lastHudRef.current, nextHud)) {
           lastHudRef.current = nextHud;
           setHud(nextHud);

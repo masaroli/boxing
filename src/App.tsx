@@ -47,6 +47,16 @@ export function App() {
           style={{ width: displayWidth, height: displayHeight }}
         />
 
+        {hud.callout && (
+          <div
+            className={`streak-callout streak-callout--${hud.callout.color}`}
+            data-testid="streak-callout"
+            aria-live="polite"
+          >
+            {hud.callout.label}
+          </div>
+        )}
+
         {hud.outcome && (
           <div className="result-overlay" role="status">
             <p className="result-title">{formatOutcome(hud.outcome)}</p>
