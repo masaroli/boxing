@@ -29,7 +29,7 @@ describe('App playable solo bout against 3-tier AI', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders an integer-scaled ring canvas, 0-0 scores, 1:00 clock, and Easy/Normal/Hard AI selector', () => {
+  it('renders an integer-scaled ring canvas, 0-0 scores, 1:00 clock, and Easy/Normal/Hard AI selector without resetting on clicking the active tier', () => {
     render(<App />);
 
     const canvas = screen.getByTestId('ring-canvas') as HTMLCanvasElement;
@@ -53,12 +53,17 @@ describe('App playable solo bout against 3-tier AI', () => {
     expect(easyBtn).toHaveAttribute('aria-pressed', 'false');
     expect(hardBtn).toHaveAttribute('aria-pressed', 'false');
 
-    // Switching difficulty resets the bout and updates active tier
     act(() => {
       vi.advanceTimersByTime(2500);
     });
-    expect(screen.getByTestId('match-clock')).not.toHaveTextContent('1:00');
+    const elapsedClock = screen.getByTestId('match-clock').textContent;
+    expect(elapsedClock).not.toBe('1:00');
 
+    // Clicking the already-active Normal button during a live bout does NOT wipe match progress
+    fireEvent.click(normalBtn);
+    expect(screen.getByTestId('match-clock')).toHaveTextContent(elapsedClock!);
+
+    // Switching to Hard starts a fresh bout on Hard
     fireEvent.click(hardBtn);
     expect(hardBtn).toHaveAttribute('aria-pressed', 'true');
     expect(normalBtn).toHaveAttribute('aria-pressed', 'false');
@@ -67,38 +72,42 @@ describe('App playable solo bout against 3-tier AI', () => {
     expect(screen.getByTestId('score-right')).toHaveTextContent('0');
   });
 
-  it('completes a full solo bout against active AI across difficulties and resets cleanly on Play Again', () => {
-    render(<App />);
+  it.each(['Easy', 'Normal', 'Hard'] as const)(
+    'completes a full solo bout against %s AI and resets cleanly on Play Again',
+    (tierLabel) => {
+      render(<App />);
 
-    // Switch to Hard AI and let AI defeat an idle player
-    fireEvent.click(screen.getByRole('button', { name: 'Hard' }));
+      fireEvent.click(screen.getByRole('button', { name: tierLabel }));
 
-    act(() => {
-      vi.advanceTimersByTime(61_000);
-    });
+      act(() => {
+        vi.advanceTimersByTime(61_000);
+      });
 
-    expect(Number(screen.getByTestId('score-right').textContent)).toBeGreaterThan(0);
-    expect(screen.getByRole('status')).toHaveTextContent(/YOU LOSE/i);
+      expect(Number(screen.getByTestId('score-right').textContent)).toBeGreaterThan(0);
+      expect(screen.getByRole('status')).toHaveTextContent(/YOU LOSE/i);
 
-    // Play Again starts a fresh bout on Hard
-    fireEvent.click(screen.getByRole('button', { name: /play again/i }));
-    expect(screen.getByTestId('score-left')).toHaveTextContent('0');
-    expect(screen.getByTestId('score-right')).toHaveTextContent('0');
-    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
-    expect(screen.getByRole('button', { name: 'Hard' })).toHaveAttribute('aria-pressed', 'true');
-  });
+      fireEvent.click(screen.getByRole('button', { name: /play again/i }));
+      expect(screen.getByTestId('score-left')).toHaveTextContent('0');
+      expect(screen.getByTestId('score-right')).toHaveTextContent('0');
+      expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
+      expect(screen.getByRole('button', { name: tierLabel })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    },
+  );
 
-  it('lets the player fight back with WASD/Arrows and Space/J/Enter against Easy AI and score hits', () => {
+  it('lets the player fight back with WASD, Arrow keys, and Space/J/Enter against Easy AI and score hits', () => {
     render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Easy' }));
 
-    // Angle slightly up and press forward while firing punches
-    fireEvent.keyDown(window, { code: 'KeyW' });
+    // Angle up with ArrowUp and press forward with KeyD while firing Space, J, and Enter
+    fireEvent.keyDown(window, { code: 'ArrowUp' });
     act(() => {
       vi.advanceTimersByTime(110);
     });
-    fireEvent.keyUp(window, { code: 'KeyW' });
+    fireEvent.keyUp(window, { code: 'ArrowUp' });
 
     fireEvent.keyDown(window, { code: 'KeyD' });
     for (let i = 0; i < 20; i++) {

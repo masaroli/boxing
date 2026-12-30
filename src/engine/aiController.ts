@@ -1,5 +1,9 @@
 import {
+  canStartPunch,
+  IDLE_INPUT,
+  isAlignedThroughGuard,
   JAB_MAX_RANGE,
+  MIN_FIGHTER_SEPARATION,
   nextRandom,
   PLAYABLE_BOUNDS,
   POWER_PUNCH_MAX_RANGE,
@@ -12,6 +16,8 @@ import {
 } from './matchEngine';
 
 export type AiDifficulty = 'easy' | 'normal' | 'hard';
+
+const AI_RNG_SEED_SALT = 0x9e3779b9;
 
 interface DifficultyProfile {
   readonly thinkIntervalTicks: number;
@@ -26,7 +32,9 @@ interface DifficultyProfile {
   readonly weaveSwitchChance: number;
   readonly ropeEscapeEnabled: boolean;
   readonly ropeDangerMargin: number;
+  readonly ropeEscapeTicks: number;
   readonly preferPowerRange: boolean;
+  readonly jabFallbackChance: number;
 }
 
 const PROFILES: Record<AiDifficulty, DifficultyProfile> = {
@@ -36,14 +44,16 @@ const PROFILES: Record<AiDifficulty, DifficultyProfile> = {
     idealMaxDx: 36,
     targetOffsetY: 7,
     aimMistakeChance: 0.45,
-    cleanPunchChance: 0.16,
-    sloppyPunchChance: 0.08,
+    cleanPunchChance: 0.38,
+    sloppyPunchChance: 0.16,
     counterPunchChance: 0,
     evadeWindupChance: 0,
-    weaveSwitchChance: 0.1,
+    weaveSwitchChance: 0.12,
     ropeEscapeEnabled: false,
     ropeDangerMargin: 0,
+    ropeEscapeTicks: 0,
     preferPowerRange: false,
+    jabFallbackChance: 1,
   },
   normal: {
     thinkIntervalTicks: 7,
@@ -51,32 +61,40 @@ const PROFILES: Record<AiDifficulty, DifficultyProfile> = {
     idealMaxDx: 33,
     targetOffsetY: SHOULDER_OFFSET_Y,
     aimMistakeChance: 0.14,
-    cleanPunchChance: 0.48,
-    sloppyPunchChance: 0.05,
+    cleanPunchChance: 0.62,
+    sloppyPunchChance: 0.06,
     counterPunchChance: 0.45,
     evadeWindupChance: 0.25,
     weaveSwitchChance: 0.18,
     ropeEscapeEnabled: true,
     ropeDangerMargin: 12,
+    ropeEscapeTicks: 12,
     preferPowerRange: false,
+    jabFallbackChance: 1,
   },
   hard: {
-    thinkIntervalTicks: 2,
+    thinkIntervalTicks: 3,
     idealMinDx: 22,
     idealMaxDx: POWER_PUNCH_MAX_RANGE - 1,
     targetOffsetY: SHOULDER_OFFSET_Y,
     aimMistakeChance: 0,
-    cleanPunchChance: 0.88,
+    cleanPunchChance: 0.92,
     sloppyPunchChance: 0,
     counterPunchChance: 0.95,
     evadeWindupChance: 0.72,
     weaveSwitchChance: 0.26,
     ropeEscapeEnabled: true,
     ropeDangerMargin: 18,
+    ropeEscapeTicks: 16,
     preferPowerRange: true,
+    jabFallbackChance: 0.06,
   },
 };
 
+/**
+ * Pure, deterministic controller state kept outside MatchState so stepMatch
+ * stays transport-agnostic across local human, AI, and future WebSocket inputs.
+ */
 export interface AiState {
   readonly difficulty: AiDifficulty;
   readonly rngState: number;
@@ -86,6 +104,7 @@ export interface AiState {
   readonly cachedMoveY: AxisInput;
   readonly escapeTicksRemaining: number;
   readonly escapeMoveY: AxisInput;
+  readonly escapeCooldownTicks: number;
 }
 
 export interface AiStepResult {
@@ -94,7 +113,7 @@ export interface AiStepResult {
 }
 
 export function createAiState(difficulty: AiDifficulty, seed: number): AiState {
-  const initialRng = ((seed ^ 0x9e3779b9) >>> 0);
+  const initialRng = (seed ^ AI_RNG_SEED_SALT) >>> 0;
   const firstRoll = nextRandom(initialRng);
   return {
     difficulty,
@@ -105,6 +124,7 @@ export function createAiState(difficulty: AiDifficulty, seed: number): AiState {
     cachedMoveY: 0,
     escapeTicksRemaining: 0,
     escapeMoveY: 0,
+    escapeCooldownTicks: 0,
   };
 }
 
@@ -112,11 +132,6 @@ function getBackRopeDistance(fighter: FighterState): number {
   return fighter.side === 'left'
     ? fighter.x - PLAYABLE_BOUNDS.minX
     : PLAYABLE_BOUNDS.maxX - fighter.x;
-}
-
-function isAlignedThroughGuard(self: FighterState, opponent: FighterState): boolean {
-  const armY = opponent.y > self.y ? self.y + SHOULDER_OFFSET_Y : self.y - SHOULDER_OFFSET_Y;
-  return Math.abs(armY - opponent.y) <= 4.5;
 }
 
 function chooseSafeOffsetSign(opponentY: number, currentSign: -1 | 1, offsetMag: number): -1 | 1 {
@@ -130,6 +145,20 @@ function chooseSafeOffsetSign(opponentY: number, currentSign: -1 | 1, offsetMag:
   return currentSign;
 }
 
+function chooseRopeEscapeY(selfY: number, opponentY: number): AxisInput {
+  const roomAbove = selfY - PLAYABLE_BOUNDS.minY;
+  const roomBelow = PLAYABLE_BOUNDS.maxY - selfY;
+  const awayFromOpponent: AxisInput = selfY >= opponentY ? 1 : -1;
+
+  if (awayFromOpponent === 1 && roomBelow >= 18) {
+    return 1;
+  }
+  if (awayFromOpponent === -1 && roomAbove >= 18) {
+    return -1;
+  }
+  return roomBelow >= roomAbove ? 1 : -1;
+}
+
 export function computeAiInput(
   aiState: AiState,
   matchState: MatchState,
@@ -137,7 +166,7 @@ export function computeAiInput(
 ): AiStepResult {
   if (matchState.status === 'finished') {
     return {
-      input: { moveX: 0, moveY: 0, punch: false },
+      input: IDLE_INPUT,
       nextAiState: aiState,
     };
   }
@@ -164,27 +193,36 @@ export function computeAiInput(
   let moveY: AxisInput = aiState.cachedMoveY;
   let thinkCooldownTicks = Math.max(0, aiState.thinkCooldownTicks - 1);
   let escapeTicksRemaining = Math.max(0, aiState.escapeTicksRemaining - 1);
+  let escapeCooldownTicks = Math.max(0, aiState.escapeCooldownTicks - 1);
   let escapeMoveY = aiState.escapeMoveY;
 
   const backRopeDist = getBackRopeDistance(self);
-  const needsRopeEscape =
+  const canStartRopeEscape =
     profile.ropeEscapeEnabled &&
-    (self.stunlockGuardTicks > 0 || (backRopeDist <= profile.ropeDangerMargin && dx <= JAB_MAX_RANGE + 6));
+    self.hitStunTicks === 0 &&
+    escapeTicksRemaining === 0 &&
+    escapeCooldownTicks === 0 &&
+    (self.stunlockGuardTicks > 0 ||
+      (backRopeDist <= profile.ropeDangerMargin && dx <= JAB_MAX_RANGE + 6));
 
-  if (needsRopeEscape && escapeTicksRemaining === 0) {
-    const ringMidY = (PLAYABLE_BOUNDS.minY + PLAYABLE_BOUNDS.maxY) / 2;
-    escapeMoveY = self.y > ringMidY ? -1 : 1;
-    escapeTicksRemaining = aiState.difficulty === 'hard' ? 16 : 12;
+  if (canStartRopeEscape) {
+    escapeMoveY = chooseRopeEscapeY(self.y, opponent.y);
+    escapeTicksRemaining = profile.ropeEscapeTicks;
+    escapeCooldownTicks = profile.ropeEscapeTicks + 12;
     preferredOffsetSign = escapeMoveY === -1 ? -1 : 1;
   }
 
-  if (escapeTicksRemaining > 0) {
-    // Sidestep vertically off the ropes and step inward toward center
-    moveX = facing;
-    moveY = escapeMoveY;
-  } else if (thinkCooldownTicks === 0) {
+  const isThinkTick = thinkCooldownTicks === 0;
+  if (isThinkTick) {
     thinkCooldownTicks = profile.thinkIntervalTicks;
+  }
 
+  if (escapeTicksRemaining > 0 && self.hitStunTicks === 0) {
+    // When pinned tight on the ropes, sidestep vertically at full cardinal speed before stepping inward
+    const pinnedTight = dx <= MIN_FIGHTER_SEPARATION + 2;
+    moveX = pinnedTight ? 0 : facing;
+    moveY = escapeMoveY;
+  } else if (isThinkTick) {
     if (roll() < profile.weaveSwitchChance) {
       preferredOffsetSign = chooseSafeOffsetSign(
         opponent.y,
@@ -193,7 +231,6 @@ export function computeAiInput(
       );
     }
 
-    // Horizontal spacing toward preferred range
     if (dx > profile.idealMaxDx) {
       moveX = facing;
     } else if (dx < profile.idealMinDx && backRopeDist > 16) {
@@ -202,7 +239,6 @@ export function computeAiInput(
       moveX = 0;
     }
 
-    // Evade incoming opponent windup if skilled enough
     const opponentThreatening =
       opponent.punch !== null &&
       opponent.punch.phase === 'windup' &&
@@ -210,15 +246,7 @@ export function computeAiInput(
       roll() < profile.evadeWindupChance;
 
     if (opponentThreatening) {
-      const evadeDir: AxisInput =
-        self.y >= opponent.y
-          ? self.y < PLAYABLE_BOUNDS.maxY - 10
-            ? 1
-            : -1
-          : self.y > PLAYABLE_BOUNDS.minY + 10
-            ? -1
-            : 1;
-      moveY = evadeDir;
+      moveY = chooseRopeEscapeY(self.y, opponent.y);
     } else {
       const useSloppyAim = roll() < profile.aimMistakeChance;
       const targetY = useSloppyAim
@@ -233,30 +261,29 @@ export function computeAiInput(
     }
   }
 
-  // Decide punch strictly respecting edge-trigger release (!self.prevPunchPressed)
+  // Decide punch on reaction cadence (or immediate counter-punch window on Normal/Hard)
   let punch = false;
-  const canTriggerPunch =
-    self.hitStunTicks === 0 &&
-    self.punch === null &&
-    self.punchCooldownTicks === 0 &&
-    !self.prevPunchPressed;
-
-  if (canTriggerPunch && dx <= JAB_MAX_RANGE) {
+  if (canStartPunch(self) && dx <= JAB_MAX_RANGE) {
     const cleanLine = isAlignedThroughGuard(self, opponent);
     const inPowerRange = dx <= POWER_PUNCH_MAX_RANGE;
     const opponentOpen =
       opponent.hitStunTicks > 0 || (opponent.punch !== null && opponent.punch.phase === 'recover');
 
-    if (cleanLine) {
-      if (opponentOpen && roll() < profile.counterPunchChance) {
+    if (cleanLine && opponentOpen && profile.counterPunchChance > 0) {
+      // Dedicated counter-punch check (never falls through to regular punch roll)
+      if (isThinkTick && roll() < profile.counterPunchChance) {
         punch = true;
-      } else if (!profile.preferPowerRange || inPowerRange || roll() < 0.35) {
-        if (roll() < profile.cleanPunchChance) {
+      }
+    } else if (isThinkTick) {
+      if (cleanLine) {
+        const allowRange =
+          !profile.preferPowerRange || inPowerRange || roll() < profile.jabFallbackChance;
+        if (allowRange && roll() < profile.cleanPunchChance) {
           punch = true;
         }
+      } else if (profile.sloppyPunchChance > 0 && roll() < profile.sloppyPunchChance) {
+        punch = true;
       }
-    } else if (profile.sloppyPunchChance > 0 && roll() < profile.sloppyPunchChance) {
-      punch = true;
     }
   }
 
@@ -271,6 +298,7 @@ export function computeAiInput(
       cachedMoveY: moveY,
       escapeTicksRemaining,
       escapeMoveY,
+      escapeCooldownTicks,
     },
   };
 }

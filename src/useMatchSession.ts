@@ -82,7 +82,6 @@ export function useMatchSession() {
     aiRef.current = createAiState(INITIAL_DIFFICULTY, matchRef.current.seed);
   }
 
-  const difficultyRef = useRef<AiDifficulty>(INITIAL_DIFFICULTY);
   const effectsRef = useRef<RingEffectsState>(EMPTY_RING_EFFECTS);
   const accumulatorRef = useRef(0);
   const lastHudRef = useRef<HudSnapshot>(toHudSnapshot(matchRef.current, effectsRef.current));
@@ -100,7 +99,6 @@ export function useMatchSession() {
     const freshEffects = EMPTY_RING_EFFECTS;
     const freshHud = toHudSnapshot(fresh, freshEffects);
 
-    difficultyRef.current = nextDifficulty;
     matchRef.current = fresh;
     aiRef.current = freshAi;
     effectsRef.current = freshEffects;
@@ -117,11 +115,15 @@ export function useMatchSession() {
   }, []);
 
   const resetMatch = useCallback(() => {
-    startFreshMatch(difficultyRef.current);
+    startFreshMatch(aiRef.current?.difficulty ?? INITIAL_DIFFICULTY);
   }, [startFreshMatch]);
 
   const setDifficulty = useCallback(
     (nextDifficulty: AiDifficulty) => {
+      const currentDifficulty = aiRef.current?.difficulty ?? INITIAL_DIFFICULTY;
+      if (nextDifficulty === currentDifficulty && matchRef.current?.status === 'playing') {
+        return;
+      }
       startFreshMatch(nextDifficulty);
     },
     [startFreshMatch],

@@ -38,7 +38,7 @@ const PUNCH_COOLDOWN_TICKS = 4;
 
 export const POWER_PUNCH_MAX_RANGE = 26;
 export const JAB_MAX_RANGE = 38;
-const GLOVE_BLOCK_TOLERANCE_Y = 4.5;
+export const GLOVE_BLOCK_TOLERANCE_Y = 4.5;
 const HEAD_HIT_TOLERANCE_Y = 11;
 
 const JAB_KNOCKBACK = 6;
@@ -171,6 +171,27 @@ export function getArmOrientation(side: FighterSide): { readonly top: Arm; reado
 export function getArmY(fighter: FighterState, arm: Arm): number {
   const arms = getArmOrientation(fighter.side);
   return arm === arms.top ? fighter.y - SHOULDER_OFFSET_Y : fighter.y + SHOULDER_OFFSET_Y;
+}
+
+export function selectAutoArm(attacker: FighterState, defender: FighterState): Arm {
+  const arms = getArmOrientation(attacker.side);
+  return defender.y > attacker.y ? arms.bottom : arms.top;
+}
+
+export function isAlignedThroughGuard(attacker: FighterState, defender: FighterState): boolean {
+  const armY = getArmY(attacker, selectAutoArm(attacker, defender));
+  // Resting gloves sit at defender.y ± SHOULDER_OFFSET_Y and block inclusively at <= GLOVE_BLOCK_TOLERANCE_Y,
+  // so the open chin gap is strictly < SHOULDER_OFFSET_Y - GLOVE_BLOCK_TOLERANCE_Y (= 4.5).
+  return Math.abs(armY - defender.y) < SHOULDER_OFFSET_Y - GLOVE_BLOCK_TOLERANCE_Y;
+}
+
+export function canStartPunch(fighter: FighterState): boolean {
+  return (
+    fighter.hitStunTicks === 0 &&
+    fighter.punch === null &&
+    fighter.punchCooldownTicks <= 1 &&
+    !fighter.prevPunchPressed
+  );
 }
 
 function getRawGloveReach(fighter: FighterState, arm: Arm): number {
@@ -348,11 +369,6 @@ function resolveFighterSeparation(
     left: { ...movedLeft, x: nextLeftX },
     right: { ...movedRight, x: nextRightX },
   };
-}
-
-function selectAutoArm(attacker: FighterState, defender: FighterState): Arm {
-  const arms = getArmOrientation(attacker.side);
-  return defender.y > attacker.y ? arms.bottom : arms.top;
 }
 
 function advancePunch(

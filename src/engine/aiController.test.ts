@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createMatch,
   IDLE_INPUT,
+  isAlignedThroughGuard,
   stepMatch,
   type MatchEvent,
   type PlayerInput,
@@ -55,6 +56,21 @@ describe('aiController', () => {
     }
   });
 
+  it('respects the strict unblocked guard boundary (< 4.5px gap) so AI does not treat blocked edge angles as open', () => {
+    let match = createMatch({ seed: 10 });
+    // 3 ticks up = 4.5px offset -> arm hits exact inclusive glove boundary (4.5px), must NOT count as aligned
+    for (let i = 0; i < 3; i++) {
+      match = stepMatch(match, { moveX: 0, moveY: -1, punch: false }, IDLE_INPUT).state;
+    }
+    expect(isAlignedThroughGuard(match.left, match.right)).toBe(false);
+
+    // 3 more ticks up = 9px offset -> arm goes dead center between defender's gloves
+    for (let i = 0; i < 3; i++) {
+      match = stepMatch(match, { moveX: 0, moveY: -1, punch: false }, IDLE_INPUT).state;
+    }
+    expect(isAlignedThroughGuard(match.left, match.right)).toBe(true);
+  });
+
   it.each<AiDifficulty>(['easy', 'normal', 'hard'])(
     'engages actively without stalling on %s difficulty and lands punches on an idle opponent',
     (difficulty) => {
@@ -67,7 +83,7 @@ describe('aiController', () => {
     },
   );
 
-  it('exhibits measurably stronger skill across Easy < Normal < Hard in head-to-head seeded bouts', () => {
+  it('exhibits measurably stronger skill and 2-point aggression across Easy < Normal < Hard in head-to-head seeded bouts', () => {
     const runHeadToHead = (leftDiff: AiDifficulty, rightDiff: AiDifficulty, seeds: number[]) => {
       let leftTotal = 0;
       let rightTotal = 0;
@@ -108,14 +124,15 @@ describe('aiController', () => {
 
     const hardVsNormal = runHeadToHead('hard', 'normal', seeds);
     expect(hardVsNormal.leftTotal).toBeGreaterThan(hardVsNormal.rightTotal);
+    expect(hardVsNormal.leftPowerHits).toBeGreaterThan(hardVsNormal.rightPowerHits);
 
     const hardVsEasy = runHeadToHead('hard', 'easy', seeds);
     expect(hardVsEasy.leftTotal).toBeGreaterThan(hardVsEasy.rightTotal);
     expect(hardVsEasy.leftPowerHits).toBeGreaterThan(hardVsEasy.rightPowerHits);
   });
 
-  it('escapes rope pressure on Hard difficulty by stepping vertically and inward off the back rope', () => {
-    // Pin right boxer against the right rope under pressure
+  it('waits until hit-stun clears before starting Hard rope escape and sidesteps away from the opponent', () => {
+    // Pin right boxer near the right rope with left boxer slightly above right boxer
     let match = createMatch({ seed: 99 });
     for (let i = 0; i < 6; i++) {
       match = stepMatch(match, { moveX: 0, moveY: -1, punch: false }, IDLE_INPUT).state;
@@ -128,10 +145,26 @@ describe('aiController', () => {
       ).state;
     }
 
-    const pinnedY = match.right.y;
-    let ai = createAiState('hard', 99);
-    const moveYs = new Set<number>();
+    // Trigger a rope-bounce hit on right boxer so right enters brief hit-stun
+    match = stepMatch(match, { moveX: 0, moveY: 0, punch: true }, IDLE_INPUT).state;
+    for (let i = 0; i < 4; i++) {
+      match = stepMatch(match, IDLE_INPUT, IDLE_INPUT).state;
+    }
+    expect(match.right.hitStunTicks).toBeGreaterThan(0);
 
+    // While in hit-stun, Hard AI must not waste rope escape ticks
+    let ai = createAiState('hard', 99);
+    const stunnedStep = computeAiInput(ai, match, 'right');
+    expect(stunnedStep.nextAiState.escapeTicksRemaining).toBe(0);
+
+    // Advance past hit-stun; Hard AI now initiates rope escape moving downward away from left (who is above)
+    for (let i = 0; i < 6; i++) {
+      match = stepMatch(match, { moveX: 1, moveY: 0, punch: false }, IDLE_INPUT).state;
+    }
+    expect(match.right.hitStunTicks).toBe(0);
+
+    const startY = match.right.y;
+    const moveYs = new Set<number>();
     for (let i = 0; i < 20; i++) {
       const stepAi = computeAiInput(ai, match, 'right');
       ai = stepAi.nextAiState;
@@ -139,8 +172,7 @@ describe('aiController', () => {
       match = stepMatch(match, { moveX: 1, moveY: 0, punch: false }, stepAi.input).state;
     }
 
-    // Hard AI actively sidesteps vertically off the ropes
-    expect(moveYs.has(-1) || moveYs.has(1)).toBe(true);
-    expect(Math.abs(match.right.y - pinnedY)).toBeGreaterThan(5);
+    expect(moveYs.has(1)).toBe(true);
+    expect(match.right.y).toBeGreaterThan(startY + 5);
   });
 });
