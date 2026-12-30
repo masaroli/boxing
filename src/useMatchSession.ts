@@ -8,31 +8,21 @@ import {
   TICK_RATE,
   type MatchOutcome,
   type MatchState,
-  type StreakColor,
-  type StreakLabel,
+  type StreakCallout,
 } from './engine/matchEngine';
 import { createKeyboardController, type KeyboardController } from './input/keyboardInput';
-import {
-  EMPTY_RING_EFFECTS,
-  renderPlaceholderRing,
-  stepRingEffects,
-  type RingEffectsState,
-} from './renderer/placeholderRenderer';
+import { renderPlaceholderRing } from './renderer/placeholderRenderer';
+import { EMPTY_RING_EFFECTS, stepRingEffects, type RingEffectsState } from './ringEffects';
 
 const FIXED_STEP_MS = 1000 / TICK_RATE;
 const MAX_FRAME_DELTA_MS = 100;
-
-export interface ActiveCalloutBadge {
-  readonly label: StreakLabel;
-  readonly color: StreakColor;
-}
 
 export interface HudSnapshot {
   readonly leftScore: number;
   readonly rightScore: number;
   readonly displaySeconds: number;
   readonly outcome: MatchOutcome | null;
-  readonly callout: ActiveCalloutBadge | null;
+  readonly callout: StreakCallout | null;
 }
 
 function toHudSnapshot(state: MatchState, effects: RingEffectsState): HudSnapshot {

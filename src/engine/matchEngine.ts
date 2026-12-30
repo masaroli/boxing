@@ -56,16 +56,16 @@ export type StreakColor = 'yellow' | 'red' | 'blue';
 export type StreakLabel = 'Flurry!' | 'Outclassing!' | 'Dominating!';
 export type StreakMilestoneCount = 5 | 10 | 20;
 
-const STREAK_MILESTONES: Readonly<
-  Record<
-    number,
-    {
-      readonly streak: StreakMilestoneCount;
-      readonly label: StreakLabel;
-      readonly color: StreakColor;
-    }
-  >
-> = {
+export interface StreakCallout {
+  readonly label: StreakLabel;
+  readonly color: StreakColor;
+}
+
+interface StreakMilestoneDefinition extends StreakCallout {
+  readonly streak: StreakMilestoneCount;
+}
+
+const STREAK_MILESTONES: Readonly<Record<number, StreakMilestoneDefinition>> = {
   5: { streak: 5, label: 'Flurry!', color: 'yellow' },
   10: { streak: 10, label: 'Outclassing!', color: 'red' },
   20: { streak: 20, label: 'Dominating!', color: 'blue' },
@@ -87,7 +87,7 @@ export interface ActivePunch {
   readonly arm: Arm;
   readonly phase: 'windup' | 'active' | 'recover';
   readonly ticksRemaining: number;
-  readonly hasHit: boolean;
+  readonly hasResolved: boolean;
   readonly contactReach: number | null;
 }
 
@@ -136,16 +136,14 @@ export type MatchEvent =
       readonly wall: 'left' | 'right';
       readonly tick: number;
     }
-  | {
+  | ({
       readonly type: 'streak-milestone';
       readonly fighter: FighterSide;
       readonly streak: StreakMilestoneCount;
-      readonly label: StreakLabel;
-      readonly color: StreakColor;
       readonly x: number;
       readonly y: number;
       readonly tick: number;
-    }
+    } & StreakCallout)
   | { readonly type: 'match-ended'; readonly outcome: MatchOutcome; readonly tick: number };
 
 export interface MatchState {
@@ -175,7 +173,7 @@ export function getArmY(fighter: FighterState, arm: Arm): number {
   return arm === arms.top ? fighter.y - SHOULDER_OFFSET_Y : fighter.y + SHOULDER_OFFSET_Y;
 }
 
-export function getGloveReach(fighter: FighterState, arm: Arm): number {
+function getRawGloveReach(fighter: FighterState, arm: Arm): number {
   if (!fighter.punch || fighter.punch.arm !== arm) {
     return RESTING_GLOVE_REACH;
   }
@@ -187,6 +185,44 @@ export function getGloveReach(fighter: FighterState, arm: Arm): number {
     case 'recover':
       return Math.min(fighter.punch.contactReach ?? FULL_PUNCH_REACH, RESTING_GLOVE_REACH + 8);
   }
+}
+
+export function getGloveReach(
+  fighter: FighterState,
+  arm: Arm,
+  opponent?: FighterState,
+): number {
+  const rawReach = getRawGloveReach(fighter, arm);
+  if (!opponent || !fighter.punch || fighter.punch.arm !== arm || fighter.punch.phase === 'windup') {
+    return rawReach;
+  }
+
+  const dx = fighter.side === 'left' ? opponent.x - fighter.x : fighter.x - opponent.x;
+  if (dx <= 0) {
+    return rawReach;
+  }
+
+  const punchY = getArmY(fighter, arm);
+  let maxAllowedReach = rawReach;
+
+  // Never visually penetrate a blocking glove or the opponent's torso as fighters close distance
+  for (const defArm of ['left', 'right'] as const) {
+    const defGloveY = getArmY(opponent, defArm);
+    if (Math.abs(punchY - defGloveY) <= GLOVE_BLOCK_TOLERANCE_Y) {
+      const defReach = getRawGloveReach(opponent, defArm);
+      if (dx - defReach >= 0) {
+        const gloveStop = Math.max(RESTING_GLOVE_REACH, dx - defReach - GLOVE_HALF_SIZE * 2);
+        maxAllowedReach = Math.min(maxAllowedReach, gloveStop);
+      }
+    }
+  }
+
+  if (Math.abs(punchY - opponent.y) <= HEAD_HIT_TOLERANCE_Y) {
+    const torsoStop = Math.max(RESTING_GLOVE_REACH, dx - TORSO_HALF_WIDTH - GLOVE_HALF_SIZE);
+    maxAllowedReach = Math.min(maxAllowedReach, torsoStop);
+  }
+
+  return maxAllowedReach;
 }
 
 export function nextRandom(rngState: number): { value: number; nextState: number } {
@@ -241,6 +277,12 @@ function clamp(value: number, min: number, max: number): number {
   return value;
 }
 
+function clampSeparatedX(side: FighterSide, desiredX: number): number {
+  return side === 'left'
+    ? clamp(desiredX, PLAYABLE_BOUNDS.minX, PLAYABLE_BOUNDS.maxX - MIN_FIGHTER_SEPARATION)
+    : clamp(desiredX, PLAYABLE_BOUNDS.minX + MIN_FIGHTER_SEPARATION, PLAYABLE_BOUNDS.maxX);
+}
+
 function tickFighterTimers(fighter: FighterState): FighterState {
   if (fighter.hitStunTicks === 0 && fighter.stunlockGuardTicks === 0) {
     return fighter;
@@ -284,32 +326,14 @@ function resolveFighterSeparation(
   let nextRightX = movedRight.x;
 
   if (leftAdvanced && !rightAdvanced) {
-    // Stop left mover at stationary right opponent's boundary without shoving them
-    nextLeftX = clamp(
-      movedRight.x - MIN_FIGHTER_SEPARATION,
-      PLAYABLE_BOUNDS.minX,
-      PLAYABLE_BOUNDS.maxX - MIN_FIGHTER_SEPARATION,
-    );
+    nextLeftX = clampSeparatedX('left', movedRight.x - MIN_FIGHTER_SEPARATION);
   } else if (rightAdvanced && !leftAdvanced) {
-    // Stop right mover at stationary left opponent's boundary without shoving them
-    nextRightX = clamp(
-      movedLeft.x + MIN_FIGHTER_SEPARATION,
-      PLAYABLE_BOUNDS.minX + MIN_FIGHTER_SEPARATION,
-      PLAYABLE_BOUNDS.maxX,
-    );
+    nextRightX = clampSeparatedX('right', movedLeft.x + MIN_FIGHTER_SEPARATION);
   } else {
     const overlap = movedLeft.x + MIN_FIGHTER_SEPARATION - movedRight.x;
     const half = overlap / 2;
-    nextLeftX = clamp(
-      movedLeft.x - half,
-      PLAYABLE_BOUNDS.minX,
-      PLAYABLE_BOUNDS.maxX - MIN_FIGHTER_SEPARATION,
-    );
-    nextRightX = clamp(
-      movedRight.x + half,
-      PLAYABLE_BOUNDS.minX + MIN_FIGHTER_SEPARATION,
-      PLAYABLE_BOUNDS.maxX,
-    );
+    nextLeftX = clampSeparatedX('left', movedLeft.x - half);
+    nextRightX = clampSeparatedX('right', movedRight.x + half);
   }
 
   if (nextRightX - nextLeftX < MIN_FIGHTER_SEPARATION) {
@@ -365,7 +389,7 @@ function advancePunch(
       arm,
       phase: 'windup',
       ticksRemaining: PUNCH_WINDUP_TICKS,
-      hasHit: false,
+      hasResolved: false,
       contactReach: null,
     };
     events.push({ type: 'punch-thrown', attacker: fighter.side, arm, tick });
@@ -379,25 +403,36 @@ function advancePunch(
   };
 }
 
-function evaluatePunchHit(
+type AttackEvaluation =
+  | { readonly type: 'none' }
+  | { readonly type: 'blocked'; readonly arm: Arm; readonly contactReach: number; readonly x: number; readonly y: number }
+  | {
+      readonly type: 'landed';
+      readonly arm: Arm;
+      readonly points: 1 | 2;
+      readonly kind: 'jab' | 'power';
+      readonly contactReach: number;
+      readonly x: number;
+      readonly y: number;
+    };
+
+function evaluateAttackAgainstSnapshot(
   attacker: FighterState,
   defender: FighterState,
-  tick: number,
-  events: MatchEvent[],
-): { attacker: FighterState; defender: FighterState } {
-  if (!attacker.punch || attacker.punch.phase !== 'active' || attacker.punch.hasHit) {
-    return { attacker, defender };
+): AttackEvaluation {
+  if (!attacker.punch || attacker.punch.phase !== 'active' || attacker.punch.hasResolved) {
+    return { type: 'none' };
   }
 
   const facing = attacker.side === 'left' ? 1 : -1;
   const dx = attacker.side === 'left' ? defender.x - attacker.x : attacker.x - defender.x;
   if (dx <= 0) {
-    return { attacker, defender };
+    return { type: 'none' };
   }
 
   const punchY = getArmY(attacker, attacker.punch.arm);
 
-  // Check passive & active glove-line collisions first so punches stop on contact with the foe's gloves
+  // Check passive & active glove-line collisions first (only for defender gloves in front of attacker)
   let closestBlockReach: number | null = null;
   for (const defArm of ['left', 'right'] as const) {
     const defGloveY = getArmY(defender, defArm);
@@ -405,10 +440,26 @@ function evaluatePunchHit(
       continue;
     }
 
-    const defGloveReach = getGloveReach(defender, defArm);
-    const contactReach = dx - defGloveReach - GLOVE_HALF_SIZE * 2;
-    if (contactReach <= FULL_PUNCH_REACH) {
-      const clampedReach = clamp(contactReach, RESTING_GLOVE_REACH, FULL_PUNCH_REACH);
+    const defIsMutualActivePunch =
+      defender.punch !== null &&
+      defender.punch.arm === defArm &&
+      defender.punch.phase === 'active' &&
+      !defender.punch.hasResolved;
+
+    const rawContactReach = defIsMutualActivePunch
+      ? (dx - GLOVE_HALF_SIZE * 2) / 2
+      : dx - getRawGloveReach(defender, defArm) - GLOVE_HALF_SIZE * 2;
+
+    const defGloveFrontDist = defIsMutualActivePunch
+      ? dx / 2
+      : dx - getRawGloveReach(defender, defArm);
+
+    if (defGloveFrontDist < 0) {
+      continue;
+    }
+
+    if (rawContactReach <= FULL_PUNCH_REACH) {
+      const clampedReach = clamp(rawContactReach, RESTING_GLOVE_REACH, FULL_PUNCH_REACH);
       if (closestBlockReach === null || clampedReach < closestBlockReach) {
         closestBlockReach = clampedReach;
       }
@@ -416,28 +467,18 @@ function evaluatePunchHit(
   }
 
   if (closestBlockReach !== null) {
-    events.push({
-      type: 'punch-blocked',
-      attacker: attacker.side,
-      defender: defender.side,
+    return {
+      type: 'blocked',
       arm: attacker.punch.arm,
+      contactReach: closestBlockReach,
       x: attacker.x + facing * (closestBlockReach + GLOVE_HALF_SIZE),
       y: punchY,
-      tick,
-    });
-
-    return {
-      attacker: {
-        ...attacker,
-        punch: { ...attacker.punch, hasHit: true, contactReach: closestBlockReach },
-      },
-      defender,
     };
   }
 
   const dy = Math.abs(punchY - defender.y);
   if (dx > JAB_MAX_RANGE || dy > HEAD_HIT_TOLERANCE_Y) {
-    return { attacker, defender };
+    return { type: 'none' };
   }
 
   const contactReach = clamp(
@@ -445,39 +486,28 @@ function evaluatePunchHit(
     RESTING_GLOVE_REACH,
     FULL_PUNCH_REACH,
   );
-  const impactX = attacker.x + facing * (contactReach + GLOVE_HALF_SIZE);
   const isPower = dx <= POWER_PUNCH_MAX_RANGE;
-  const points: 1 | 2 = isPower ? 2 : 1;
-  const kind: 'jab' | 'power' = isPower ? 'power' : 'jab';
 
-  events.push({
-    type: 'punch-landed',
-    attacker: attacker.side,
-    defender: defender.side,
+  return {
+    type: 'landed',
     arm: attacker.punch.arm,
-    points,
-    kind,
-    x: impactX,
+    points: isPower ? 2 : 1,
+    kind: isPower ? 'power' : 'jab',
+    contactReach,
+    x: attacker.x + facing * (contactReach + GLOVE_HALF_SIZE),
     y: punchY,
-    tick,
-  });
+  };
+}
 
-  const nextAttackerStreak = attacker.hitStreak + 1;
-  const milestone = STREAK_MILESTONES[nextAttackerStreak];
-  if (milestone) {
-    events.push({
-      type: 'streak-milestone',
-      fighter: attacker.side,
-      streak: milestone.streak,
-      label: milestone.label,
-      color: milestone.color,
-      x: impactX,
-      y: punchY,
-      tick,
-    });
-  }
-
-  const knockback = isPower ? POWER_KNOCKBACK : JAB_KNOCKBACK;
+function applyKnockbackAndStun(
+  attacker: FighterState,
+  defender: FighterState,
+  kind: 'jab' | 'power',
+  tick: number,
+  events: MatchEvent[],
+): { attackerX: number; defender: FighterState } {
+  const facing = attacker.side === 'left' ? 1 : -1;
+  const knockback = kind === 'power' ? POWER_KNOCKBACK : JAB_KNOCKBACK;
   const rawDefenderX = defender.x + facing * knockback;
   const hitRightRope = facing > 0 && rawDefenderX >= PLAYABLE_BOUNDS.maxX;
   const hitLeftRope = facing < 0 && rawDefenderX <= PLAYABLE_BOUNDS.minX;
@@ -489,30 +519,16 @@ function evaluatePunchHit(
 
   if (hitRightRope || hitLeftRope) {
     const wall = hitRightRope ? 'right' : 'left';
-    events.push({
-      type: 'rope-bounce',
-      fighter: defender.side,
-      wall,
-      tick,
-    });
+    events.push({ type: 'rope-bounce', fighter: defender.side, wall, tick });
 
     nextDefenderX = hitRightRope
       ? PLAYABLE_BOUNDS.maxX - ROPE_REBOUND_DISTANCE
       : PLAYABLE_BOUNDS.minX + ROPE_REBOUND_DISTANCE;
 
-    // Give rebounding boxer breathing room by nudging attacker back if overlapping
     if (hitRightRope && nextDefenderX - nextAttackerX < MIN_FIGHTER_SEPARATION) {
-      nextAttackerX = clamp(
-        nextDefenderX - MIN_FIGHTER_SEPARATION,
-        PLAYABLE_BOUNDS.minX,
-        PLAYABLE_BOUNDS.maxX - MIN_FIGHTER_SEPARATION,
-      );
+      nextAttackerX = clampSeparatedX('left', nextDefenderX - MIN_FIGHTER_SEPARATION);
     } else if (hitLeftRope && nextAttackerX - nextDefenderX < MIN_FIGHTER_SEPARATION) {
-      nextAttackerX = clamp(
-        nextDefenderX + MIN_FIGHTER_SEPARATION,
-        PLAYABLE_BOUNDS.minX + MIN_FIGHTER_SEPARATION,
-        PLAYABLE_BOUNDS.maxX,
-      );
+      nextAttackerX = clampSeparatedX('right', nextDefenderX + MIN_FIGHTER_SEPARATION);
     }
 
     nextHitStunTicks = defender.stunlockGuardTicks > 0 ? 0 : ROPE_REBOUND_STUN_TICKS;
@@ -522,7 +538,7 @@ function evaluatePunchHit(
     nextHitStunTicks =
       defender.stunlockGuardTicks > 0
         ? 0
-        : isPower
+        : kind === 'power'
           ? POWER_HIT_STUN_TICKS
           : JAB_HIT_STUN_TICKS;
   }
@@ -531,22 +547,155 @@ function evaluatePunchHit(
     nextHitStunTicks > 0 && defender.punch?.phase === 'windup' ? null : defender.punch;
 
   return {
-    attacker: {
-      ...attacker,
-      x: nextAttackerX,
-      score: Math.min(KO_SCORE, attacker.score + points),
-      hitStreak: nextAttackerStreak,
-      punch: { ...attacker.punch, hasHit: true, contactReach },
-    },
+    attackerX: nextAttackerX,
     defender: {
       ...defender,
       x: nextDefenderX,
-      hitStreak: 0,
       punch: nextDefenderPunch,
       hitStunTicks: nextHitStunTicks,
       stunlockGuardTicks: nextStunlockGuardTicks,
     },
   };
+}
+
+function resolveSimultaneousAttacks(
+  leftSnap: FighterState,
+  rightSnap: FighterState,
+  tick: number,
+  events: MatchEvent[],
+): { left: FighterState; right: FighterState } {
+  const leftEval = evaluateAttackAgainstSnapshot(leftSnap, rightSnap);
+  const rightEval = evaluateAttackAgainstSnapshot(rightSnap, leftSnap);
+
+  let left = leftSnap;
+  let right = rightSnap;
+
+  if (leftEval.type === 'blocked' && left.punch) {
+    events.push({
+      type: 'punch-blocked',
+      attacker: 'left',
+      defender: 'right',
+      arm: leftEval.arm,
+      x: leftEval.x,
+      y: leftEval.y,
+      tick,
+    });
+    left = {
+      ...left,
+      punch: { ...left.punch, hasResolved: true, contactReach: leftEval.contactReach },
+    };
+  }
+
+  if (rightEval.type === 'blocked' && right.punch) {
+    events.push({
+      type: 'punch-blocked',
+      attacker: 'right',
+      defender: 'left',
+      arm: rightEval.arm,
+      x: rightEval.x,
+      y: rightEval.y,
+      tick,
+    });
+    right = {
+      ...right,
+      punch: { ...right.punch, hasResolved: true, contactReach: rightEval.contactReach },
+    };
+  }
+
+  const leftLanded = leftEval.type === 'landed';
+  const rightLanded = rightEval.type === 'landed';
+
+  if (leftLanded && left.punch) {
+    events.push({
+      type: 'punch-landed',
+      attacker: 'left',
+      defender: 'right',
+      arm: leftEval.arm,
+      points: leftEval.points,
+      kind: leftEval.kind,
+      x: leftEval.x,
+      y: leftEval.y,
+      tick,
+    });
+    left = {
+      ...left,
+      score: Math.min(KO_SCORE, left.score + leftEval.points),
+      punch: { ...left.punch, hasResolved: true, contactReach: leftEval.contactReach },
+    };
+  }
+
+  if (rightLanded && right.punch) {
+    events.push({
+      type: 'punch-landed',
+      attacker: 'right',
+      defender: 'left',
+      arm: rightEval.arm,
+      points: rightEval.points,
+      kind: rightEval.kind,
+      x: rightEval.x,
+      y: rightEval.y,
+      tick,
+    });
+    right = {
+      ...right,
+      score: Math.min(KO_SCORE, right.score + rightEval.points),
+      punch: { ...right.punch, hasResolved: true, contactReach: rightEval.contactReach },
+    };
+  }
+
+  // Symmetric streak updates: a mutual trade resets both unanswered streaks to 0
+  if (leftLanded && rightLanded) {
+    left = { ...left, hitStreak: 0 };
+    right = { ...right, hitStreak: 0 };
+  } else if (leftLanded) {
+    const nextStreak = left.hitStreak + 1;
+    left = { ...left, hitStreak: nextStreak };
+    right = { ...right, hitStreak: 0 };
+    const milestone = STREAK_MILESTONES[nextStreak];
+    if (milestone) {
+      events.push({
+        type: 'streak-milestone',
+        fighter: 'left',
+        streak: milestone.streak,
+        label: milestone.label,
+        color: milestone.color,
+        x: leftEval.x,
+        y: leftEval.y,
+        tick,
+      });
+    }
+  } else if (rightLanded) {
+    const nextStreak = right.hitStreak + 1;
+    right = { ...right, hitStreak: nextStreak };
+    left = { ...left, hitStreak: 0 };
+    const milestone = STREAK_MILESTONES[nextStreak];
+    if (milestone) {
+      events.push({
+        type: 'streak-milestone',
+        fighter: 'right',
+        streak: milestone.streak,
+        label: milestone.label,
+        color: milestone.color,
+        x: rightEval.x,
+        y: rightEval.y,
+        tick,
+      });
+    }
+  }
+
+  // Apply knockback & hit-stun from each landed hit
+  if (leftLanded) {
+    const knocked = applyKnockbackAndStun(left, right, leftEval.kind, tick, events);
+    left = { ...left, x: knocked.attackerX };
+    right = knocked.defender;
+  }
+  if (rightLanded) {
+    const knocked = applyKnockbackAndStun(right, left, rightEval.kind, tick, events);
+    right = { ...right, x: knocked.attackerX };
+    left = knocked.defender;
+  }
+
+  return { left, right };
 }
 
 function resolveOutcome(
@@ -600,16 +749,10 @@ export function stepMatch(
   const movedRight = moveFighter(timedRight, rightInput);
   const separated = resolveFighterSeparation(timedLeft, timedRight, movedLeft, movedRight);
 
-  let left = advancePunch(separated.left, separated.right, leftInput, nextTick, events);
-  let right = advancePunch(separated.right, separated.left, rightInput, nextTick, events);
+  const punchedLeft = advancePunch(separated.left, separated.right, leftInput, nextTick, events);
+  const punchedRight = advancePunch(separated.right, separated.left, rightInput, nextTick, events);
 
-  const leftAttack = evaluatePunchHit(left, right, nextTick, events);
-  left = leftAttack.attacker;
-  right = leftAttack.defender;
-
-  const rightAttack = evaluatePunchHit(right, left, nextTick, events);
-  right = rightAttack.attacker;
-  left = rightAttack.defender;
+  const { left, right } = resolveSimultaneousAttacks(punchedLeft, punchedRight, nextTick, events);
 
   const outcome = resolveOutcome(left, right, nextTicksRemaining);
   if (outcome !== null) {

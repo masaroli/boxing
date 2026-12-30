@@ -48,11 +48,7 @@ export function App() {
         />
 
         {hud.callout && (
-          <div
-            className={`streak-callout streak-callout--${hud.callout.color}`}
-            data-testid="streak-callout"
-            aria-live="polite"
-          >
+          <div className="sr-only" data-testid="streak-callout" aria-live="polite">
             {hud.callout.label}
           </div>
         )}

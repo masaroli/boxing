@@ -8,11 +8,16 @@ import {
   SHOULDER_OFFSET_Y,
   TORSO_HALF_WIDTH,
   type FighterState,
-  type MatchEvent,
   type MatchState,
   type StreakColor,
-  type StreakLabel,
 } from '../engine/matchEngine';
+import {
+  EMPTY_RING_EFFECTS,
+  ROPE_FLEX_TTL_TICKS,
+  type ComicCallout,
+  type ImpactSpark,
+  type RingEffectsState,
+} from '../ringEffects';
 
 interface PlaceholderPalette {
   body: string;
@@ -32,90 +37,22 @@ const RIGHT_PALETTE: PlaceholderPalette = {
   glove: '#3b82f6',
 };
 
-const SPARK_TTL_TICKS = 10;
-const ROPE_FLEX_TTL_TICKS = 14;
-const CALLOUT_TTL_TICKS = 48;
-
-export interface ImpactSpark {
-  readonly kind: 'block' | 'jab' | 'power';
-  readonly x: number;
-  readonly y: number;
-  readonly ticksRemaining: number;
-}
-
-export interface ComicCallout {
-  readonly label: StreakLabel;
-  readonly color: StreakColor;
-  readonly x: number;
-  readonly y: number;
-  readonly ticksRemaining: number;
-}
-
-export interface RingEffectsState {
-  readonly sparks: readonly ImpactSpark[];
-  readonly leftRopeFlexTicks: number;
-  readonly rightRopeFlexTicks: number;
-  readonly callout: ComicCallout | null;
-}
-
-export const EMPTY_RING_EFFECTS: RingEffectsState = {
-  sparks: [],
-  leftRopeFlexTicks: 0,
-  rightRopeFlexTicks: 0,
-  callout: null,
+const SPARK_STYLES: Record<ImpactSpark['kind'], { readonly color: string; readonly size: number }> = {
+  block: { color: '#38bdf8', size: 5 },
+  jab: { color: '#fb923c', size: 4 },
+  power: { color: '#facc15', size: 6 },
 };
 
-export function stepRingEffects(
-  effects: RingEffectsState,
-  events: readonly MatchEvent[],
-): RingEffectsState {
-  const sparks: ImpactSpark[] = [];
-  for (const spark of effects.sparks) {
-    if (spark.ticksRemaining > 1) {
-      sparks.push({ ...spark, ticksRemaining: spark.ticksRemaining - 1 });
-    }
-  }
-
-  let leftRopeFlexTicks = Math.max(0, effects.leftRopeFlexTicks - 1);
-  let rightRopeFlexTicks = Math.max(0, effects.rightRopeFlexTicks - 1);
-  let callout: ComicCallout | null =
-    effects.callout && effects.callout.ticksRemaining > 1
-      ? { ...effects.callout, ticksRemaining: effects.callout.ticksRemaining - 1 }
-      : null;
-
-  for (const event of events) {
-    if (event.type === 'punch-blocked') {
-      sparks.push({ kind: 'block', x: event.x, y: event.y, ticksRemaining: SPARK_TTL_TICKS });
-    } else if (event.type === 'punch-landed') {
-      sparks.push({ kind: event.kind, x: event.x, y: event.y, ticksRemaining: SPARK_TTL_TICKS });
-    } else if (event.type === 'rope-bounce') {
-      if (event.wall === 'left') {
-        leftRopeFlexTicks = ROPE_FLEX_TTL_TICKS;
-      } else {
-        rightRopeFlexTicks = ROPE_FLEX_TTL_TICKS;
-      }
-    } else if (event.type === 'streak-milestone') {
-      callout = {
-        label: event.label,
-        color: event.color,
-        x: event.x,
-        y: event.y,
-        ticksRemaining: CALLOUT_TTL_TICKS,
-      };
-    }
-  }
-
-  return {
-    sparks,
-    leftRopeFlexTicks,
-    rightRopeFlexTicks,
-    callout,
-  };
-}
+const CALLOUT_COLORS: Record<StreakColor, { readonly fill: string; readonly border: string; readonly text: string }> = {
+  yellow: { fill: '#facc15', border: '#854d0e', text: '#0f172a' },
+  red: { fill: '#ef4444', border: '#7f1d1d', text: '#ffffff' },
+  blue: { fill: '#3b82f6', border: '#1e3a8a', text: '#ffffff' },
+};
 
 function drawBoxer(
   ctx: CanvasRenderingContext2D,
   fighter: FighterState,
+  opponent: FighterState,
   palette: PlaceholderPalette,
 ): void {
   const facing = fighter.side === 'left' ? 1 : -1;
@@ -131,8 +68,8 @@ function drawBoxer(
   ctx.fillRect(cx - TORSO_HALF_WIDTH, cy - 11, TORSO_HALF_WIDTH * 2, 22);
 
   const arms = getArmOrientation(fighter.side);
-  const topReach = getGloveReach(fighter, arms.top);
-  const bottomReach = getGloveReach(fighter, arms.bottom);
+  const topReach = getGloveReach(fighter, arms.top, opponent);
+  const bottomReach = getGloveReach(fighter, arms.bottom, opponent);
 
   const drawArm = (shoulderY: number, reach: number) => {
     const startX = cx + facing * 2;
@@ -168,7 +105,6 @@ function drawRopes(ctx: CanvasRenderingContext2D, effects: RingEffectsState): vo
   ctx.lineWidth = 3;
   ctx.strokeRect(left, top, ringWidth, ringHeight);
 
-  // Highlight flexed left/right rope on rope-bounce
   if (effects.leftRopeFlexTicks > 0) {
     const bow = Math.ceil((effects.leftRopeFlexTicks / ROPE_FLEX_TTL_TICKS) * 4);
     ctx.fillStyle = '#fde047';
@@ -185,28 +121,15 @@ function drawSparks(ctx: CanvasRenderingContext2D, sparks: readonly ImpactSpark[
   for (const spark of sparks) {
     const sx = Math.round(spark.x);
     const sy = Math.round(spark.y);
-    if (spark.kind === 'block') {
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(sx - 5, sy - 1, 10, 2);
-      ctx.fillRect(sx - 1, sy - 5, 2, 10);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(sx - 2, sy - 2, 4, 4);
-    } else {
-      const size = spark.kind === 'power' ? 6 : 4;
-      ctx.fillStyle = spark.kind === 'power' ? '#facc15' : '#fb923c';
-      ctx.fillRect(sx - size, sy - 1, size * 2, 2);
-      ctx.fillRect(sx - 1, sy - size, 2, size * 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(sx - 2, sy - 2, 4, 4);
-    }
+    const { color, size } = SPARK_STYLES[spark.kind];
+
+    ctx.fillStyle = color;
+    ctx.fillRect(sx - size, sy - 1, size * 2, 2);
+    ctx.fillRect(sx - 1, sy - size, 2, size * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(sx - 2, sy - 2, 4, 4);
   }
 }
-
-const CALLOUT_COLORS: Record<StreakColor, { fill: string; border: string; text: string }> = {
-  yellow: { fill: '#facc15', border: '#854d0e', text: '#0f172a' },
-  red: { fill: '#ef4444', border: '#7f1d1d', text: '#ffffff' },
-  blue: { fill: '#3b82f6', border: '#1e3a8a', text: '#ffffff' },
-};
 
 function drawComicCallout(ctx: CanvasRenderingContext2D, callout: ComicCallout): void {
   const palette = CALLOUT_COLORS[callout.color];
@@ -263,8 +186,8 @@ export function renderPlaceholderRing(
   ctx.fillRect(RING_BOUNDS.left - halfPost, RING_BOUNDS.bottom - halfPost, postSize, postSize);
   ctx.fillRect(RING_BOUNDS.right - halfPost, RING_BOUNDS.bottom - halfPost, postSize, postSize);
 
-  drawBoxer(ctx, state.left, LEFT_PALETTE);
-  drawBoxer(ctx, state.right, RIGHT_PALETTE);
+  drawBoxer(ctx, state.left, state.right, LEFT_PALETTE);
+  drawBoxer(ctx, state.right, state.left, RIGHT_PALETTE);
   drawSparks(ctx, effects.sparks);
 
   if (effects.callout) {
