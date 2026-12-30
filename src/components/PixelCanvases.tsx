@@ -76,7 +76,7 @@ export function BoxerAvatarCanvas({
   );
 }
 
-export function VsPixelCanvas({ scale = 2 }: { readonly scale?: number }) {
+export function VsPixelCanvas({ className = '' }: { readonly className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const w = 52;
   const h = 34;
@@ -109,8 +109,7 @@ export function VsPixelCanvas({ scale = 2 }: { readonly scale?: number }) {
       ref={canvasRef}
       width={w}
       height={h}
-      className="pixel-canvas"
-      style={{ width: w * scale, height: h * scale }}
+      className={`pixel-canvas ${className}`.trim()}
     />
   );
 }
