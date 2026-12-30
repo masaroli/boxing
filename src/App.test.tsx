@@ -15,6 +15,7 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
     fillRect: vi.fn(),
     strokeRect: vi.fn(),
     fillText: vi.fn(),
+    putImageData: vi.fn(),
   } as unknown as CanvasRenderingContext2D;
 }
 

@@ -16,7 +16,11 @@ import {
   type StreakCallout,
 } from './engine/matchEngine';
 import { createKeyboardController, type KeyboardController } from './input/keyboardInput';
-import { renderPlaceholderRing } from './renderer/placeholderRenderer';
+import {
+  DEFAULT_RENDER_SKINS,
+  renderMatchRing,
+  type PixelRenderOptions,
+} from './renderer/pixelRenderer';
 import { EMPTY_RING_EFFECTS, stepRingEffects, type RingEffectsState } from './ringEffects';
 
 const FIXED_STEP_MS = 1000 / TICK_RATE;
@@ -70,8 +74,11 @@ function computeIntegerScale(): number {
   return Math.max(1, Math.min(3, scaleX, scaleY));
 }
 
-export function useMatchSession() {
+export function useMatchSession(renderSkins: PixelRenderOptions = DEFAULT_RENDER_SKINS) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const skinsRef = useRef<PixelRenderOptions>(renderSkins);
+  skinsRef.current = renderSkins;
+
   const matchRef = useRef<MatchState | null>(null);
   if (matchRef.current === null) {
     matchRef.current = createMatch({ seed: 1 });
@@ -83,6 +90,7 @@ export function useMatchSession() {
   }
 
   const effectsRef = useRef<RingEffectsState>(EMPTY_RING_EFFECTS);
+  const hitStopSnapshotRef = useRef<MatchState | null>(null);
   const accumulatorRef = useRef(0);
   const lastHudRef = useRef<HudSnapshot>(toHudSnapshot(matchRef.current, effectsRef.current));
   const keyboardRef = useRef<KeyboardController | null>(null);
@@ -102,6 +110,7 @@ export function useMatchSession() {
     matchRef.current = fresh;
     aiRef.current = freshAi;
     effectsRef.current = freshEffects;
+    hitStopSnapshotRef.current = null;
     accumulatorRef.current = 0;
     lastHudRef.current = freshHud;
     keyboardRef.current?.reset();
@@ -110,7 +119,7 @@ export function useMatchSession() {
 
     const ctx = canvasRef.current?.getContext('2d');
     if (ctx) {
-      renderPlaceholderRing(ctx, fresh, freshEffects);
+      renderMatchRing(ctx, fresh, freshEffects, skinsRef.current);
     }
   }, []);
 
@@ -141,7 +150,7 @@ export function useMatchSession() {
 
     const ctx = canvasRef.current?.getContext('2d') ?? null;
     if (ctx && matchRef.current) {
-      renderPlaceholderRing(ctx, matchRef.current, effectsRef.current);
+      renderMatchRing(ctx, matchRef.current, effectsRef.current, skinsRef.current);
     }
 
     let rafId = 0;
@@ -158,6 +167,7 @@ export function useMatchSession() {
       while (accumulatorRef.current >= FIXED_STEP_MS) {
         const current = matchRef.current;
         const currentAi = aiRef.current;
+        const prevHitStop = effectsRef.current.hitStopTicks;
         if (current && currentAi && current.status === 'playing') {
           const p1Input = keyboard.readInput();
           const aiStep = computeAiInput(currentAi, current, 'right');
@@ -165,8 +175,16 @@ export function useMatchSession() {
           const result = stepMatch(current, p1Input, aiStep.input);
           matchRef.current = result.state;
           effectsRef.current = stepRingEffects(effectsRef.current, result.events);
+          if (effectsRef.current.hitStopTicks > prevHitStop) {
+            hitStopSnapshotRef.current = result.state;
+          } else if (effectsRef.current.hitStopTicks === 0) {
+            hitStopSnapshotRef.current = null;
+          }
         } else {
           effectsRef.current = stepRingEffects(effectsRef.current, []);
+          if (effectsRef.current.hitStopTicks === 0) {
+            hitStopSnapshotRef.current = null;
+          }
         }
         accumulatorRef.current -= FIXED_STEP_MS;
       }
@@ -174,7 +192,11 @@ export function useMatchSession() {
       const current = matchRef.current;
       if (current) {
         if (ctx) {
-          renderPlaceholderRing(ctx, current, effectsRef.current);
+          const visualState =
+            effectsRef.current.hitStopTicks > 0 && hitStopSnapshotRef.current !== null
+              ? hitStopSnapshotRef.current
+              : current;
+          renderMatchRing(ctx, visualState, effectsRef.current, skinsRef.current);
         }
 
         const nextHud = toHudSnapshot(current, effectsRef.current);

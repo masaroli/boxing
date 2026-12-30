@@ -1,8 +1,20 @@
-import type { MatchEvent, RopeWall, StreakCallout } from './engine/matchEngine';
+import type { FighterSide, MatchEvent, RopeWall, StreakCallout } from './engine/matchEngine';
 
-const SPARK_TTL_TICKS = 10;
+export const SPARK_TTL_TICKS = 12;
 export const ROPE_FLEX_TTL_TICKS = 14;
-const CALLOUT_TTL_TICKS = 48;
+export const CALLOUT_TTL_TICKS = 48; // 0.8s at 60 Hz
+
+const JAB_HIT_FLASH_TICKS = 3;
+const POWER_HIT_FLASH_TICKS = 6;
+const BLOCK_FLASH_TICKS = 7;
+
+const POWER_SHAKE_TICKS = 7;
+const POWER_SHAKE_INTENSITY = 2;
+const POWER_HIT_STOP_TICKS = 3;
+
+const KO_SHAKE_TICKS = 14;
+const KO_SHAKE_INTENSITY = 3;
+const KO_HIT_STOP_TICKS = 5;
 
 export interface ImpactSpark {
   readonly kind: 'block' | 'jab' | 'power';
@@ -21,12 +33,22 @@ export interface RingEffectsState {
   readonly sparks: readonly ImpactSpark[];
   readonly ropeFlexTicks: Readonly<Record<RopeWall, number>>;
   readonly callout: ComicCallout | null;
+  readonly hitFlashTicks: Readonly<Record<FighterSide, number>>;
+  readonly blockFlashTicks: Readonly<Record<FighterSide, number>>;
+  readonly shakeTicks: number;
+  readonly shakeIntensity: number;
+  readonly hitStopTicks: number;
 }
 
 export const EMPTY_RING_EFFECTS: RingEffectsState = {
   sparks: [],
   ropeFlexTicks: { left: 0, right: 0, top: 0, bottom: 0 },
   callout: null,
+  hitFlashTicks: { left: 0, right: 0 },
+  blockFlashTicks: { left: 0, right: 0 },
+  shakeTicks: 0,
+  shakeIntensity: 0,
+  hitStopTicks: 0,
 };
 
 export function stepRingEffects(
@@ -47,6 +69,20 @@ export function stepRingEffects(
     bottom: Math.max(0, effects.ropeFlexTicks.bottom - 1),
   };
 
+  const hitFlashTicks: Record<FighterSide, number> = {
+    left: Math.max(0, effects.hitFlashTicks.left - 1),
+    right: Math.max(0, effects.hitFlashTicks.right - 1),
+  };
+
+  const blockFlashTicks: Record<FighterSide, number> = {
+    left: Math.max(0, effects.blockFlashTicks.left - 1),
+    right: Math.max(0, effects.blockFlashTicks.right - 1),
+  };
+
+  let shakeTicks = Math.max(0, effects.shakeTicks - 1);
+  let shakeIntensity = shakeTicks > 0 ? effects.shakeIntensity : 0;
+  let hitStopTicks = Math.max(0, effects.hitStopTicks - 1);
+
   let callout: ComicCallout | null =
     effects.callout && effects.callout.ticksRemaining > 1
       ? { ...effects.callout, ticksRemaining: effects.callout.ticksRemaining - 1 }
@@ -55,8 +91,16 @@ export function stepRingEffects(
   for (const event of events) {
     if (event.type === 'punch-blocked') {
       sparks.push({ kind: 'block', x: event.x, y: event.y, ticksRemaining: SPARK_TTL_TICKS });
+      blockFlashTicks[event.defender] = Math.max(blockFlashTicks[event.defender], BLOCK_FLASH_TICKS);
     } else if (event.type === 'punch-landed') {
       sparks.push({ kind: event.kind, x: event.x, y: event.y, ticksRemaining: SPARK_TTL_TICKS });
+      const flash = event.kind === 'power' ? POWER_HIT_FLASH_TICKS : JAB_HIT_FLASH_TICKS;
+      hitFlashTicks[event.defender] = Math.max(hitFlashTicks[event.defender], flash);
+      if (event.kind === 'power') {
+        shakeTicks = Math.max(shakeTicks, POWER_SHAKE_TICKS);
+        shakeIntensity = Math.max(shakeIntensity, POWER_SHAKE_INTENSITY);
+        hitStopTicks = Math.max(hitStopTicks, POWER_HIT_STOP_TICKS);
+      }
     } else if (event.type === 'rope-bounce') {
       ropeFlexTicks[event.wall] = ROPE_FLEX_TTL_TICKS;
     } else if (event.type === 'streak-milestone') {
@@ -67,6 +111,10 @@ export function stepRingEffects(
         y: event.y,
         ticksRemaining: CALLOUT_TTL_TICKS,
       };
+    } else if (event.type === 'match-ended' && event.outcome.reason === 'ko') {
+      shakeTicks = Math.max(shakeTicks, KO_SHAKE_TICKS);
+      shakeIntensity = Math.max(shakeIntensity, KO_SHAKE_INTENSITY);
+      hitStopTicks = Math.max(hitStopTicks, KO_HIT_STOP_TICKS);
     }
   }
 
@@ -74,5 +122,10 @@ export function stepRingEffects(
     sparks,
     ropeFlexTicks,
     callout,
+    hitFlashTicks,
+    blockFlashTicks,
+    shakeTicks,
+    shakeIntensity,
+    hitStopTicks,
   };
 }
