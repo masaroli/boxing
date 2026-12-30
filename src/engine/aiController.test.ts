@@ -157,13 +157,14 @@ describe('aiController', () => {
     const stunnedStep = computeAiInput(ai, match, 'right');
     expect(stunnedStep.nextAiState.escapeTicksRemaining).toBe(0);
 
-    // Advance past hit-stun; Hard AI now initiates rope escape moving downward away from left (who is above)
+    // Advance past hit-stun; Hard AI now initiates rope escape moving vertically away from opponent
     for (let i = 0; i < 6; i++) {
       match = stepMatch(match, { moveX: 1, moveY: 0, punch: false }, IDLE_INPUT).state;
     }
     expect(match.right.hitStunTicks).toBe(0);
 
     const startY = match.right.y;
+    const expectedEscapeDir = match.right.y >= match.left.y ? 1 : -1;
     const moveYs = new Set<number>();
     for (let i = 0; i < 20; i++) {
       const stepAi = computeAiInput(ai, match, 'right');
@@ -172,7 +173,7 @@ describe('aiController', () => {
       match = stepMatch(match, { moveX: 1, moveY: 0, punch: false }, stepAi.input).state;
     }
 
-    expect(moveYs.has(1)).toBe(true);
-    expect(match.right.y).toBeGreaterThan(startY + 5);
+    expect(moveYs.has(expectedEscapeDir)).toBe(true);
+    expect((match.right.y - startY) * expectedEscapeDir).toBeGreaterThan(5);
   });
 });

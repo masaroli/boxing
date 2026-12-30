@@ -41,14 +41,14 @@ export const JAB_MAX_RANGE = 38;
 export const GLOVE_BLOCK_TOLERANCE_Y = 4.5;
 const HEAD_HIT_TOLERANCE_Y = 11;
 
-const KNOCKBACK_SLIDE_TICKS = 4;
-const JAB_KNOCKBACK_VX = 1.5; // 6px over 4 ticks
-const JAB_KNOCKBACK_VY = 1.0; // 4px over 4 ticks
-const POWER_KNOCKBACK_VX = 2.5; // 10px over 4 ticks
-const POWER_KNOCKBACK_VY = 1.75; // 7px over 4 ticks
+const KNOCKBACK_SLIDE_TICKS = 6;
+const JAB_KNOCKBACK_VX = 3.0; // 18px back over 6 ticks
+const JAB_KNOCKBACK_VY = 2.0; // 12px inward snap over 6 ticks
+const POWER_KNOCKBACK_VX = 4.0; // 24px back over 6 ticks
+const POWER_KNOCKBACK_VY = 2.5; // 15px inward snap over 6 ticks
 const JAB_HIT_STUN_TICKS = 7;
 const POWER_HIT_STUN_TICKS = 11;
-const ROPE_REBOUND_DISTANCE = 4;
+const ROPE_REBOUND_DISTANCE = 2;
 const ROPE_REBOUND_STUN_TICKS = 4;
 const ROPE_STUNLOCK_GUARD_TICKS = 20;
 
@@ -200,6 +200,7 @@ export function isAlignedThroughGuard(attacker: FighterState, defender: FighterS
 export function canStartPunch(fighter: FighterState): boolean {
   return (
     fighter.hitStunTicks === 0 &&
+    fighter.knockback === null &&
     fighter.punch === null &&
     fighter.punchCooldownTicks <= 1 &&
     !fighter.prevPunchPressed
@@ -330,7 +331,7 @@ function tickFighterTimers(fighter: FighterState): FighterState {
 }
 
 function moveFighter(fighter: FighterState, input: PlayerInput): FighterState {
-  if (fighter.hitStunTicks > 0) {
+  if (fighter.hitStunTicks > 0 || fighter.knockback !== null) {
     return fighter;
   }
   const speed = input.moveX !== 0 && input.moveY !== 0 ? DIAGONAL_SPEED : CARDINAL_SPEED;
@@ -410,6 +411,7 @@ function advancePunch(
     }
   } else if (
     fighter.hitStunTicks === 0 &&
+    fighter.knockback === null &&
     input.punch &&
     !fighter.prevPunchPressed &&
     cooldown === 0
@@ -612,8 +614,9 @@ function applyKnockbackAndStun(
 ): { attackerX: number; defender: FighterState } {
   const facing = attacker.side === 'left' ? 1 : -1;
   const arms = getArmOrientation(attacker.side);
-  // Top arm (thrown from below) knocks defender back & UP (-1); bottom arm (from above) knocks back & DOWN (+1)
-  const verticalDir = arm === arms.top ? -1 : 1;
+  // Top arm sweeps inward from top -> snaps defender back & DOWN (+1);
+  // bottom arm sweeps inward from bottom -> snaps defender back & UP (-1), enabling Atari 2600 rope ping-pong combos
+  const verticalDir = arm === arms.top ? 1 : -1;
 
   const vx = facing * (kind === 'power' ? POWER_KNOCKBACK_VX : JAB_KNOCKBACK_VX);
   const vy = verticalDir * (kind === 'power' ? POWER_KNOCKBACK_VY : JAB_KNOCKBACK_VY);

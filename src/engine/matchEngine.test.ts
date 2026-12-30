@@ -48,6 +48,17 @@ function throwAndSettle(
   };
 }
 
+function safeTargetY(foeY: number, preferredSign: -1 | 1 = -1): number {
+  const desired = foeY + preferredSign * 9;
+  if (desired < PLAYABLE_BOUNDS.minY) {
+    return foeY + 9;
+  }
+  if (desired > PLAYABLE_BOUNDS.maxY) {
+    return foeY - 9;
+  }
+  return desired;
+}
+
 function advanceAndLand(
   initial: MatchState,
   side: FighterSide,
@@ -61,10 +72,7 @@ function advanceAndLand(
   for (let i = 0; i < approachTicks; i++) {
     const self = side === 'left' ? state.left : state.right;
     const foe = side === 'left' ? state.right : state.left;
-    const targetY = Math.max(
-      PLAYABLE_BOUNDS.minY,
-      Math.min(PLAYABLE_BOUNDS.maxY, foe.y + offsetSign * 9),
-    );
+    const targetY = safeTargetY(foe.y, offsetSign);
     const moveY = self.y < targetY - 1 ? 1 : self.y > targetY + 1 ? -1 : 0;
     const approach: PlayerInput = { moveX, moveY, punch: false };
     const step =
@@ -200,13 +208,13 @@ describe('matchEngine', () => {
     // Give left a prior 4-hit streak first so a biased P1-first evaluation would falsely emit Flurry! on a mutual trade
     let preStreakState = tradeState;
     for (let i = 0; i < 4; i++) {
-      preStreakState = advanceAndLand(preStreakState, 'left', 10).state;
+      preStreakState = advanceAndLand(preStreakState, 'left', 22).state;
     }
     expect(preStreakState.left.hitStreak).toBe(4);
 
-    // Close to mutual power range where both arms clear the other's resting gloves (left 9px above right)
-    for (let i = 0; i < 16; i++) {
-      const targetY = Math.max(PLAYABLE_BOUNDS.minY, preStreakState.right.y - 9);
+    // Close to mutual power range where both arms clear the other's resting gloves (9px offset on open side)
+    for (let i = 0; i < 24; i++) {
+      const targetY = safeTargetY(preStreakState.right.y, -1);
       const moveY = preStreakState.left.y < targetY - 0.5 ? 1 : preStreakState.left.y > targetY + 0.5 ? -1 : 0;
       preStreakState = stepMatch(
         preStreakState,
@@ -261,8 +269,8 @@ describe('matchEngine', () => {
     expect(duringStun.right.x).toBeGreaterThanOrEqual(stunnedX);
     expect(duringStun.right.punch).toBeNull();
 
-    // After the 4-tick knockback slide completes, defender is still hit-stunned and immobilized
-    const afterSlide = stepTicks(duringStun, 3).state;
+    // After the 6-tick knockback slide completes, defender is still hit-stunned and immobilized
+    const afterSlide = stepTicks(duringStun, 5).state;
     expect(afterSlide.right.hitStunTicks).toBeGreaterThan(0);
     const frozenX = afterSlide.right.x;
     const stillStunned = stepMatch(afterSlide, IDLE_INPUT, { moveX: -1, moveY: 0, punch: true }).state;
@@ -317,50 +325,54 @@ describe('matchEngine', () => {
     expect(leftRope.state.left.x).toBeGreaterThan(PLAYABLE_BOUNDS.minX);
   });
 
-  it('knocks the opponent diagonally based on punch arm (bottom arm pushes back & down, top arm pushes back & up) enabling corner trapping', () => {
-    // 1) Left boxer positioned ABOVE right boxer -> throws BOTTOM arm -> knocks right boxer BACK (+x) and DOWN (+y)
-    let downState = stepTicks(createMatch({ seed: 41 }), 6, { moveX: 0, moveY: -1, punch: false }).state;
-    downState = stepTicks(downState, 40, { moveX: 1, moveY: 0, punch: false }).state;
-    const rightBeforeDown = { x: downState.right.x, y: downState.right.y };
+  it('knocks opponents ~18px+ back and snaps them across the centerline (top arm -> down, bottom arm -> up) for Atari 2600 rope ping-pong combos', () => {
+    // 1) Left boxer ABOVE right boxer -> BOTTOM arm (right) lands a 1pt jab -> knocks right ~18px back (+x) and UP (-y)
+    let upSnapState = stepTicks(createMatch({ seed: 41 }), 6, { moveX: 0, moveY: -1, punch: false }).state;
+    upSnapState = stepTicks(upSnapState, 34, { moveX: 1, moveY: 0, punch: false }).state;
+    const rightBeforeUpSnap = { x: upSnapState.right.x, y: upSnapState.right.y };
 
-    const downHit = throwAndSettle(downState, 'left');
-    expect(downHit.events).toContainEqual(
-      expect.objectContaining({ type: 'punch-landed', attacker: 'left', arm: 'right' }),
+    const upSnapHit = throwAndSettle(upSnapState, 'left');
+    expect(upSnapHit.events).toContainEqual(
+      expect.objectContaining({ type: 'punch-landed', attacker: 'left', arm: 'right', kind: 'jab' }),
     );
-    expect(downHit.state.right.x).toBeGreaterThan(rightBeforeDown.x);
-    expect(downHit.state.right.y).toBeGreaterThan(rightBeforeDown.y);
+    expect(upSnapHit.state.right.x - rightBeforeUpSnap.x).toBeGreaterThanOrEqual(18);
+    expect(upSnapHit.state.right.y).toBeLessThan(rightBeforeUpSnap.y - 8);
 
-    // 2) Left boxer positioned BELOW right boxer -> throws TOP arm -> knocks right boxer BACK (+x) and UP (-y)
-    let upState = stepTicks(createMatch({ seed: 42 }), 6, { moveX: 0, moveY: 1, punch: false }).state;
-    upState = stepTicks(upState, 40, { moveX: 1, moveY: 0, punch: false }).state;
-    const rightBeforeUp = { x: upState.right.x, y: upState.right.y };
+    // 2) Left boxer BELOW right boxer -> TOP arm (left) lands -> knocks right ~18px back (+x) and DOWN (+y)
+    let downSnapState = stepTicks(createMatch({ seed: 42 }), 6, { moveX: 0, moveY: 1, punch: false }).state;
+    downSnapState = stepTicks(downSnapState, 34, { moveX: 1, moveY: 0, punch: false }).state;
+    const rightBeforeDownSnap = { x: downSnapState.right.x, y: downSnapState.right.y };
 
-    const upHit = throwAndSettle(upState, 'left');
-    expect(upHit.events).toContainEqual(
-      expect.objectContaining({ type: 'punch-landed', attacker: 'left', arm: 'left' }),
+    const downSnapHit = throwAndSettle(downSnapState, 'left');
+    expect(downSnapHit.events).toContainEqual(
+      expect.objectContaining({ type: 'punch-landed', attacker: 'left', arm: 'left', kind: 'jab' }),
     );
-    expect(upHit.state.right.x).toBeGreaterThan(rightBeforeUp.x);
-    expect(upHit.state.right.y).toBeLessThan(rightBeforeUp.y);
+    expect(downSnapHit.state.right.x - rightBeforeDownSnap.x).toBeGreaterThanOrEqual(18);
+    expect(downSnapHit.state.right.y).toBeGreaterThan(rightBeforeDownSnap.y + 8);
 
-    // 3) Repeated bottom-arm hits herd the opponent all the way into the bottom-right corner and trigger bottom/right rope bounces
-    let cornerState = downHit.state;
-    const cornerEvents: MatchEvent[] = [];
-    for (let i = 0; i < 8; i++) {
-      // Follow opponent diagonally keeping slightly above them for bottom-arm corner herding
-      for (let t = 0; t < 16; t++) {
-        const moveY = cornerState.left.y < cornerState.right.y - 9 ? 1 : cornerState.left.y > cornerState.right.y - 9 ? -1 : 0;
-        const step = stepMatch(cornerState, { moveX: 1, moveY, punch: false }, IDLE_INPUT);
-        cornerState = step.state;
-        cornerEvents.push(...step.events);
+    // 3) Rope ping-pong combo: pin right boxer nose-to-nose on the right ropes slightly above left, then chain 4 alternating punches without moving!
+    let ropeComboState = stepTicks(createMatch({ seed: 43 }), 5, { moveX: 0, moveY: 1, punch: false }).state;
+    ropeComboState = stepTicks(
+      ropeComboState,
+      95,
+      { moveX: 1, moveY: 0, punch: false },
+      { moveX: 1, moveY: 0, punch: false },
+    ).state;
+
+    const comboArms: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const punch = throwAndSettle(ropeComboState, 'left');
+      ropeComboState = punch.state;
+      const landed = punch.events.find((e) => e.type === 'punch-landed' && e.attacker === 'left');
+      expect(landed).toBeDefined();
+      if (landed?.type === 'punch-landed') {
+        comboArms.push(landed.arm);
       }
-      const swing = throwAndSettle(cornerState, 'left');
-      cornerState = swing.state;
-      cornerEvents.push(...swing.events);
     }
 
-    expect(cornerState.right.x).toBeGreaterThan(PLAYABLE_BOUNDS.maxX - 15);
-    expect(cornerState.right.y).toBeGreaterThan(PLAYABLE_BOUNDS.maxY - 15);
-    expect(cornerEvents.some((e) => e.type === 'rope-bounce' && (e.wall === 'right' || e.wall === 'bottom'))).toBe(true);
+    // Alternating left -> right -> left -> right arms connecting on the ropes!
+    expect(comboArms).toEqual(['left', 'right', 'left', 'right']);
+    expect(ropeComboState.left.score).toBe(8);
   });
 
   it('tracks unanswered hit streaks without resetting on whiffs or blocks, emits exact 5/10/20 milestones once each, and resets when hit back symmetrically', () => {
@@ -383,7 +395,7 @@ describe('matchEngine', () => {
 
     // Land 3 hits, then whiff and get blocked — streak must NOT reset
     for (let i = 0; i < 3; i++) {
-      expect(landStreakHit('left', 12).some((e) => e.type === 'punch-landed')).toBe(true);
+      expect(landStreakHit('left', 22).some((e) => e.type === 'punch-landed')).toBe(true);
     }
     expect(state.left.hitStreak).toBe(3);
 
@@ -405,7 +417,7 @@ describe('matchEngine', () => {
 
     // Land hits 4 through 21 -> emits exactly 5, 10, 20 once each
     for (let hitNum = 4; hitNum <= 21; hitNum++) {
-      expect(landStreakHit('left', 16).some((e) => e.type === 'punch-landed')).toBe(true);
+      expect(landStreakHit('left', 24).some((e) => e.type === 'punch-landed')).toBe(true);
       expect(state.left.hitStreak).toBe(hitNum);
     }
 
@@ -417,7 +429,7 @@ describe('matchEngine', () => {
 
     // Right fighter answers with 5 unanswered hits -> resets left streak and fires right's Flurry!
     for (let i = 1; i <= 5; i++) {
-      expect(landStreakHit('right', 18).some((e) => e.type === 'punch-landed' && e.attacker === 'right')).toBe(true);
+      expect(landStreakHit('right', 26).some((e) => e.type === 'punch-landed' && e.attacker === 'right')).toBe(true);
     }
 
     expect(state.left.hitStreak).toBe(0);
@@ -449,10 +461,8 @@ describe('matchEngine', () => {
     );
     expect(state.left.score).toBe(1);
 
-    state = stepTicks(state, 12, { moveX: 0, moveY: 1, punch: false }).state;
-    state = stepTicks(state, 20, { moveX: 1, moveY: 0, punch: false }).state;
-
-    const power = throwAndSettle(state, 'left');
+    // Move right into close power range and align 9px below opponent so top (left) arm slips cleanly through guard
+    const power = advanceAndLand(state, 'left', 30, 1);
     state = power.state;
 
     expect(power.events).toContainEqual(
@@ -475,8 +485,8 @@ describe('matchEngine', () => {
     state = stepTicks(state, 60, { moveX: 1, moveY: 0, punch: false }).state;
 
     const allEvents: MatchEvent[] = [];
-    for (let i = 0; i < 700 && state.status === 'playing'; i++) {
-      const targetY = Math.max(PLAYABLE_BOUNDS.minY, state.right.y - 9);
+    for (let i = 0; i < 1400 && state.status === 'playing'; i++) {
+      const targetY = safeTargetY(state.right.y, -1);
       const moveY = state.left.y < targetY - 1 ? 1 : state.left.y > targetY + 1 ? -1 : 0;
       const punch = i % 2 === 0;
       const result = stepMatch(state, { moveX: 1, moveY, punch }, IDLE_INPUT);
