@@ -1,0 +1,288 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { SfxId } from '../audio/soundEngine';
+import { SoundIconCanvas } from '../components/PixelCanvases';
+import type { OnlineSessionState } from '../online/onlineClient';
+import {
+  buildInviteUrl,
+  MAX_NICKNAME_LENGTH,
+  normalizeRoomCode,
+  ROOM_CODE_LENGTH,
+  sanitizeNickname,
+} from '../online/protocol';
+
+export interface OnlineLobbyScreenProps {
+  readonly sessionState: OnlineSessionState;
+  readonly nickname: string;
+  readonly muted: boolean;
+  readonly onChangeNickname: (nickname: string) => void;
+  readonly onToggleMuted: () => void;
+  readonly onPlaySfx?: (id: SfxId) => void;
+  readonly onQuickmatch?: () => void;
+  readonly onCreateRoom: () => void;
+  readonly onJoinRoom: (code: string) => void;
+  readonly onCancelRoom: () => void;
+  readonly onBack: () => void;
+}
+
+const COPY_FEEDBACK_MS = 2000;
+
+function formatLobbyError(sessionState: OnlineSessionState, localError: string | null): string | null {
+  if (localError) return localError;
+  if (!sessionState.errorCode) return null;
+  if (sessionState.errorCode === 'ROOM_NOT_FOUND') return 'ROOM NOT FOUND';
+  if (sessionState.errorCode === 'ROOM_FULL') return 'ROOM FULL';
+  return sessionState.errorMessage ?? 'CONNECTION ERROR';
+}
+
+export function OnlineLobbyScreen({
+  sessionState,
+  nickname,
+  muted,
+  onChangeNickname,
+  onToggleMuted,
+  onPlaySfx,
+  onQuickmatch,
+  onCreateRoom,
+  onJoinRoom,
+  onCancelRoom,
+  onBack,
+}: OnlineLobbyScreenProps) {
+  const [nicknameDraft, setNicknameDraft] = useState(nickname);
+  const [joinCode, setJoinCode] = useState('');
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [quickmatchNotice, setQuickmatchNotice] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setNicknameDraft(nickname);
+  }, [nickname]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const isConnecting = sessionState.connectionStatus === 'connecting';
+  const isWaitingInRoom =
+    sessionState.phase === 'waiting' &&
+    sessionState.roomCode !== null &&
+    sessionState.connectionStatus === 'connected';
+
+  const commitNickname = (raw: string) => {
+    const cleaned = sanitizeNickname(raw);
+    setNicknameDraft(cleaned);
+    onChangeNickname(cleaned);
+  };
+
+  const handleNicknameChange = (raw: string) => {
+    // Allow trailing space while typing, strip unsupported chars and cap at 12 chars
+    const filtered = raw
+      .toUpperCase()
+      .replace(/[^A-Z0-9 _-]/g, '')
+      .slice(0, MAX_NICKNAME_LENGTH);
+    setNicknameDraft(filtered);
+    onChangeNickname(sanitizeNickname(filtered));
+  };
+
+  const handleCreateRoom = () => {
+    setLocalError(null);
+    setQuickmatchNotice(false);
+    setCopyStatus('idle');
+    onPlaySfx?.('menu-confirm');
+    onCreateRoom();
+  };
+
+  const handleQuickmatch = () => {
+    setLocalError(null);
+    onPlaySfx?.('menu-confirm');
+    if (onQuickmatch) {
+      onQuickmatch();
+    } else {
+      setQuickmatchNotice(true);
+    }
+  };
+
+  const handleJoinSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    setQuickmatchNotice(false);
+    const normalized = normalizeRoomCode(joinCode);
+    if (!normalized) {
+      onPlaySfx?.('menu-back');
+      setLocalError('ROOM NOT FOUND');
+      return;
+    }
+    setLocalError(null);
+    onPlaySfx?.('menu-confirm');
+    onJoinRoom(normalized);
+  };
+
+  const handleCopyInviteLink = async () => {
+    if (!sessionState.roomCode) return;
+    const inviteUrl = buildInviteUrl(
+      window.location.origin,
+      window.location.pathname,
+      sessionState.roomCode,
+    );
+    onPlaySfx?.('menu-confirm');
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopyStatus('copied');
+    } catch {
+      setCopyStatus('failed');
+    }
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      setCopyStatus('idle');
+      copyTimerRef.current = null;
+    }, COPY_FEEDBACK_MS);
+  };
+
+  const errorText = formatLobbyError(sessionState, localError);
+
+  return (
+    <section className="online-lobby" aria-label="Online Lobby">
+      <header className="online-lobby-header">
+        <h2 className="online-lobby-title">ONLINE FIGHT</h2>
+        <button
+          type="button"
+          className="hud-icon-btn hud-icon-btn--sound"
+          aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+          aria-pressed={muted}
+          title={muted ? 'Unmute sound' : 'Mute sound'}
+          onClick={onToggleMuted}
+        >
+          <SoundIconCanvas muted={muted} scale={1.5} />
+        </button>
+      </header>
+
+      <div className="online-card">
+        <label className="online-field-label" htmlFor="online-nickname-input">
+          NICKNAME (OPTIONAL)
+        </label>
+        <input
+          id="online-nickname-input"
+          type="text"
+          maxLength={MAX_NICKNAME_LENGTH}
+          value={nicknameDraft}
+          placeholder="P1 / P2"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={isWaitingInRoom || isConnecting}
+          className="online-text-input"
+          onChange={(event) => handleNicknameChange(event.target.value)}
+          onBlur={() => commitNickname(nicknameDraft)}
+        />
+        <p className="online-field-hint">
+          {nickname ? `FIGHTING AS ${nickname}` : 'BLANK DEFAULTS TO P1 / P2'}
+        </p>
+      </div>
+
+      {isWaitingInRoom && sessionState.roomCode ? (
+        <div className="online-card online-card--waiting" role="status">
+          <p className="online-room-label">ROOM CODE</p>
+          <strong className="online-room-code" data-testid="online-room-code">
+            {sessionState.roomCode}
+          </strong>
+          <p className="online-room-status">WAITING FOR RIVAL...</p>
+
+          <button
+            type="button"
+            className="overlay-btn overlay-btn--primary online-full-btn"
+            onClick={() => void handleCopyInviteLink()}
+          >
+            {copyStatus === 'copied'
+              ? 'LINK COPIED!'
+              : copyStatus === 'failed'
+                ? 'COPY FAILED — SHARE CODE'
+                : 'COPY INVITE LINK'}
+          </button>
+
+          <button
+            type="button"
+            className="overlay-btn online-full-btn"
+            onClick={() => {
+              onPlaySfx?.('menu-back');
+              setCopyStatus('idle');
+              onCancelRoom();
+            }}
+          >
+            CANCEL ROOM
+          </button>
+        </div>
+      ) : (
+        <div className="online-lobby-actions">
+          <button
+            type="button"
+            className="overlay-btn overlay-btn--accent online-full-btn"
+            disabled={isConnecting}
+            onClick={handleQuickmatch}
+          >
+            QUICKMATCH
+          </button>
+          {quickmatchNotice && (
+            <p className="online-info-note" role="status">
+              QUICKMATCH QUEUE ARRIVES IN TICKET 03
+            </p>
+          )}
+
+          <button
+            type="button"
+            className="overlay-btn overlay-btn--primary online-full-btn"
+            disabled={isConnecting}
+            onClick={handleCreateRoom}
+          >
+            {isConnecting && !sessionState.roomCode ? 'CREATING...' : 'CREATE ROOM'}
+          </button>
+
+          <form className="online-card online-join-card" onSubmit={handleJoinSubmit}>
+            <label className="online-field-label" htmlFor="online-room-code-input">
+              JOIN CODE
+            </label>
+            <div className="online-join-row">
+              <input
+                id="online-room-code-input"
+                type="text"
+                maxLength={ROOM_CODE_LENGTH}
+                value={joinCode}
+                placeholder="ABCD"
+                autoComplete="off"
+                spellCheck={false}
+                className="online-code-input"
+                onChange={(event) => {
+                  setLocalError(null);
+                  setJoinCode(event.target.value.toUpperCase());
+                }}
+              />
+              <button
+                type="submit"
+                className="overlay-btn"
+                disabled={isConnecting}
+              >
+                {isConnecting && sessionState.roomCode ? 'JOINING...' : 'JOIN'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {errorText && (
+        <p className="online-room-error" role="alert" data-testid="online-room-error">
+          {errorText}
+        </p>
+      )}
+
+      <button type="button" className="overlay-btn online-back-btn" onClick={onBack}>
+        BACK
+      </button>
+    </section>
+  );
+}

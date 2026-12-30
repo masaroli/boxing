@@ -14,6 +14,7 @@ export const PROTOCOL_VERSION = 1 as const;
  */
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 4;
+export const MAX_NICKNAME_LENGTH = 12;
 
 export const DEFAULT_ONLINE_LEFT_SKIN_ID = '01';
 export const DEFAULT_ONLINE_RIGHT_SKIN_ID = '02';
@@ -105,6 +106,35 @@ export function normalizeRoomCode(raw: string): string | null {
     }
   }
   return trimmed;
+}
+
+export function sanitizeNickname(raw: string): string {
+  const cleaned = raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9 _-]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.slice(0, MAX_NICKNAME_LENGTH).trimEnd();
+}
+
+export function resolveDisplayNickname(raw: string, seat: FighterSide): string {
+  const sanitized = sanitizeNickname(raw);
+  if (sanitized.length > 0) {
+    return sanitized;
+  }
+  return seat === 'left' ? 'P1' : 'P2';
+}
+
+export function parseInviteRoomCode(search: string): string | null {
+  const params = new URLSearchParams(search);
+  const raw = params.get('room');
+  return raw ? normalizeRoomCode(raw) : null;
+}
+
+export function buildInviteUrl(origin: string, pathname: string, roomCode: string): string {
+  const url = new URL(pathname || '/', origin);
+  url.searchParams.set('room', roomCode);
+  return url.toString();
 }
 
 export function serializeMessage(message: ClientMessage | ServerMessage): string {

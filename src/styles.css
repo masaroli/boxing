@@ -865,106 +865,159 @@ button {
   }
 }
 
-/* Ticket 01 minimal online room tracer-bullet UI */
-.title-online-trigger {
-  position: absolute;
-  left: 50%;
-  bottom: 4%;
-  transform: translateX(-50%);
-  z-index: 4;
-  font: inherit;
-  font-size: 0.72rem;
-  font-weight: 900;
-  letter-spacing: 0.12em;
-  padding: 0.4rem 0.85rem;
-  background: rgba(7, 25, 41, 0.88);
-  color: #fde047;
-  border: 2px solid #fde047;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.online-room-panel {
+/* Ticket 02: 9:16 Online Lobby */
+.online-lobby {
   width: 100%;
   height: 100%;
-  background: #0b132b;
+  background: radial-gradient(circle at 50% 0%, #152447 0%, #0b132b 58%, #070d1e 100%);
   color: #f8fafc;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 1.25rem;
-  padding: 1.5rem;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 1.15rem 1.1rem 1.25rem;
+  overflow-y: auto;
 }
 
-.online-room-header {
+.online-lobby-header {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.online-room-title {
+.online-lobby-title {
   margin: 0;
   font-size: 1.2rem;
+  font-weight: 900;
   letter-spacing: 0.14em;
   color: #fde047;
+  text-shadow: 0 2px 0 #050811;
 }
 
-.online-room-controls,
-.online-room-waiting {
+.online-card {
   width: 100%;
+  background: rgba(19, 34, 66, 0.9);
+  border: 2px solid #2b4c7e;
+  border-radius: 6px;
+  padding: 0.75rem 0.85rem;
   display: flex;
   flex-direction: column;
+  gap: 0.45rem;
+}
+
+.online-card--waiting {
   align-items: center;
-  gap: 0.85rem;
+  gap: 0.7rem;
+  border-color: #fde047;
 }
 
-.online-join-form {
-  width: 100%;
-  display: flex;
-  gap: 0.5rem;
-}
-
-.online-code-input {
-  flex: 1;
-  font: inherit;
-  font-size: 1rem;
+.online-field-label {
+  font-size: 0.7rem;
   font-weight: 900;
-  letter-spacing: 0.25em;
+  letter-spacing: 0.14em;
+  color: #93c5fd;
+}
+
+.online-field-hint {
+  margin: 0;
+  font-size: 0.65rem;
+  letter-spacing: 0.1em;
+  color: #94a3b8;
+}
+
+.online-text-input,
+.online-code-input {
+  width: 100%;
+  font: inherit;
+  font-size: 0.98rem;
+  font-weight: 900;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  text-align: center;
-  padding: 0.55rem 0.75rem;
-  background: #132242;
+  padding: 0.55rem 0.7rem;
+  background: #0a1428;
   color: #ffffff;
   border: 2px solid #38bdf8;
   border-radius: 4px;
 }
 
+.online-code-input {
+  flex: 1;
+  min-width: 0;
+  letter-spacing: 0.25em;
+  text-align: center;
+}
+
+.online-lobby-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.online-join-card {
+  gap: 0.5rem;
+}
+
+.online-join-row {
+  width: 100%;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.online-full-btn {
+  width: 100%;
+}
+
+.overlay-btn--accent {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #7dd3fc;
+}
+
+.online-back-btn {
+  width: 100%;
+}
+
 .online-room-label {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
+  font-weight: 900;
   letter-spacing: 0.18em;
   color: #93c5fd;
 }
 
 .online-room-code {
-  font-size: 2.2rem;
+  font-size: 2.35rem;
+  line-height: 1;
   letter-spacing: 0.28em;
   color: #fde047;
+  text-shadow: 0 3px 0 #050811;
 }
 
 .online-room-status {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
+  font-weight: 800;
   letter-spacing: 0.12em;
   color: #e2e8f0;
 }
 
-.online-room-error {
-  margin: 0;
-  font-size: 0.85rem;
+.online-info-note {
+  margin: -0.25rem 0 0;
+  font-size: 0.7rem;
   font-weight: 800;
   letter-spacing: 0.1em;
+  text-align: center;
+  color: #7dd3fc;
+}
+
+.online-room-error {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
   color: #f87171;
+  text-align: center;
 }

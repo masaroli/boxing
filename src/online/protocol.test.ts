@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { createMatch } from '../engine/matchEngine';
 import {
+  buildInviteUrl,
   generateRoomCode,
+  MAX_NICKNAME_LENGTH,
   normalizeRoomCode,
   parseClientMessage,
+  parseInviteRoomCode,
   parseServerMessage,
+  resolveDisplayNickname,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  sanitizeNickname,
   serializeMessage,
   type ClientMessage,
   type MatchResult,
@@ -38,6 +43,30 @@ describe('online protocol', () => {
       expect(normalizeRoomCode('ABC')).toBeNull();
       expect(normalizeRoomCode('ABCDE')).toBeNull();
       expect(normalizeRoomCode('')).toBeNull();
+    });
+
+    it('parses and builds shareable ?room=ABCD invite links', () => {
+      expect(parseInviteRoomCode('?room=ab2c')).toBe('AB2C');
+      expect(parseInviteRoomCode('?foo=1&room=WXYZ')).toBe('WXYZ');
+      expect(parseInviteRoomCode('?room=0000')).toBeNull();
+      expect(parseInviteRoomCode('')).toBeNull();
+
+      expect(buildInviteUrl('https://boxing.example.com', '/', 'K9M2')).toBe(
+        'https://boxing.example.com/?room=K9M2',
+      );
+    });
+  });
+
+  describe('nicknames', () => {
+    it('sanitizes nicknames to uppercase ASCII up to 12 chars and falls back to P1/P2 when blank', () => {
+      expect(MAX_NICKNAME_LENGTH).toBe(12);
+      expect(sanitizeNickname('  iron_mike!@# ')).toBe('IRON_MIKE');
+      expect(sanitizeNickname('kid-dynamite-99')).toBe('KID-DYNAMITE');
+      expect(sanitizeNickname('   $$$  ')).toBe('');
+
+      expect(resolveDisplayNickname('  mac  ', 'left')).toBe('MAC');
+      expect(resolveDisplayNickname('', 'left')).toBe('P1');
+      expect(resolveDisplayNickname('   ', 'right')).toBe('P2');
     });
   });
 

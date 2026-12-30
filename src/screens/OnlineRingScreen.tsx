@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import type { SfxId } from '../audio/soundEngine';
 import { TouchPunchButton, VirtualJoystick } from '../components/MobileControls';
 import { SoundIconCanvas } from '../components/PixelCanvases';
@@ -6,14 +6,16 @@ import type { MatchEvent } from '../engine/matchEngine';
 import { createTouchController } from '../input/touchInput';
 import { formatClock, formatOutcome } from '../matchHud';
 import type { OnlineClient } from '../online/onlineClient';
-import { ROOM_CODE_LENGTH } from '../online/protocol';
 import { RING_VIEW_SIZE } from '../renderer/pixelRenderer';
 import { useOnlineMatchSession } from '../useOnlineMatchSession';
+import { OnlineLobbyScreen } from './OnlineLobbyScreen';
 
 export interface OnlineRingScreenProps {
   readonly onlineClient: OnlineClient;
+  readonly nickname: string;
   readonly muted: boolean;
   readonly touchEnabled: boolean;
+  readonly onChangeNickname: (nickname: string) => void;
   readonly onToggleMuted: () => void;
   readonly onPlaySfx?: (id: SfxId) => void;
   readonly onMatchEvents?: (events: readonly MatchEvent[]) => void;
@@ -22,15 +24,16 @@ export interface OnlineRingScreenProps {
 
 export function OnlineRingScreen({
   onlineClient,
+  nickname,
   muted,
   touchEnabled,
+  onChangeNickname,
   onToggleMuted,
   onPlaySfx,
   onMatchEvents,
   onMainScreen,
 }: OnlineRingScreenProps) {
   const [touchController] = useState(() => createTouchController());
-  const [joinCode, setJoinCode] = useState('');
 
   const { canvasRef, sessionState, hud } = useOnlineMatchSession({
     onlineClient,
@@ -43,96 +46,28 @@ export function OnlineRingScreen({
     onMainScreen();
   };
 
-  const handleCreateRoom = () => {
-    onPlaySfx?.('menu-confirm');
-    void onlineClient.createRoom();
-  };
-
-  const handleJoinSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    onPlaySfx?.('menu-confirm');
-    void onlineClient.joinRoom(joinCode);
-  };
-
   const inRing = sessionState.phase === 'playing' || sessionState.phase === 'ended';
 
   if (!inRing) {
     return (
-      <section className="online-room-panel" aria-label="Online Room">
-        <header className="online-room-header">
-          <h2 className="online-room-title">ONLINE ROOM</h2>
-          <button
-            type="button"
-            className="hud-icon-btn hud-icon-btn--sound"
-            aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-            aria-pressed={muted}
-            onClick={onToggleMuted}
-          >
-            <SoundIconCanvas muted={muted} scale={1.5} />
-          </button>
-        </header>
-
-        {sessionState.phase === 'waiting' &&
-        sessionState.roomCode &&
-        sessionState.connectionStatus === 'connected' ? (
-          <div className="online-room-waiting" role="status">
-            <p className="online-room-label">ROOM CODE</p>
-            <strong className="online-room-code" data-testid="online-room-code">
-              {sessionState.roomCode}
-            </strong>
-            <p className="online-room-status">WAITING FOR RIVAL...</p>
-          </div>
-        ) : (
-          <div className="online-room-controls">
-            <button
-              type="button"
-              className="overlay-btn overlay-btn--primary"
-              disabled={sessionState.connectionStatus === 'connecting'}
-              onClick={handleCreateRoom}
-            >
-              CREATE ROOM
-            </button>
-
-            <form className="online-join-form" onSubmit={handleJoinSubmit}>
-              <label className="sr-only" htmlFor="online-room-code-input">
-                Room code
-              </label>
-              <input
-                id="online-room-code-input"
-                type="text"
-                maxLength={ROOM_CODE_LENGTH}
-                value={joinCode}
-                placeholder="CODE"
-                autoComplete="off"
-                spellCheck={false}
-                className="online-code-input"
-                onChange={(event) => setJoinCode(event.target.value.toUpperCase())}
-              />
-              <button
-                type="submit"
-                className="overlay-btn"
-                disabled={sessionState.connectionStatus === 'connecting'}
-              >
-                JOIN ROOM
-              </button>
-            </form>
-          </div>
-        )}
-
-        {sessionState.errorCode && (
-          <p className="online-room-error" role="alert" data-testid="online-room-error">
-            {sessionState.errorCode === 'ROOM_NOT_FOUND'
-              ? 'ROOM NOT FOUND'
-              : sessionState.errorCode === 'ROOM_FULL'
-                ? 'ROOM FULL'
-                : sessionState.errorMessage ?? 'CONNECTION ERROR'}
-          </p>
-        )}
-
-        <button type="button" className="overlay-btn" onClick={handleBack}>
-          MAIN SCREEN
-        </button>
-      </section>
+      <OnlineLobbyScreen
+        sessionState={sessionState}
+        nickname={nickname}
+        muted={muted}
+        onChangeNickname={onChangeNickname}
+        onToggleMuted={onToggleMuted}
+        onPlaySfx={onPlaySfx}
+        onCreateRoom={() => {
+          void onlineClient.createRoom();
+        }}
+        onJoinRoom={(code) => {
+          void onlineClient.joinRoom(code);
+        }}
+        onCancelRoom={() => {
+          onlineClient.disconnect();
+        }}
+        onBack={handleBack}
+      />
     );
   }
 
