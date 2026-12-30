@@ -129,7 +129,7 @@ export function createAiState(difficulty: AiDifficulty, seed: number): AiState {
 }
 
 function getBackRopeDistance(fighter: FighterState): number {
-  return fighter.side === 'left'
+  return fighter.facing === 1
     ? fighter.x - PLAYABLE_BOUNDS.minX
     : PLAYABLE_BOUNDS.maxX - fighter.x;
 }
@@ -174,7 +174,7 @@ export function computeAiInput(
   const profile = PROFILES[aiState.difficulty];
   const self = side === 'left' ? matchState.left : matchState.right;
   const opponent = side === 'left' ? matchState.right : matchState.left;
-  const facing: AxisInput = side === 'left' ? 1 : -1;
+  const facing: AxisInput = self.facing;
   const dx = (opponent.x - self.x) * facing;
 
   let rng = aiState.rngState;

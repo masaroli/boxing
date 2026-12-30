@@ -55,7 +55,7 @@ function drawBoxer(
   opponent: FighterState,
   palette: PlaceholderPalette,
 ): void {
-  const facing = fighter.side === 'left' ? 1 : -1;
+  const facing = fighter.facing;
   const isStunned = fighter.hitStunTicks > 0;
   const recoilShift = isStunned ? -facing * 2 : 0;
   const cx = Math.round(fighter.x + recoilShift);
@@ -67,7 +67,7 @@ function drawBoxer(
   ctx.fillStyle = bodyColor;
   ctx.fillRect(cx - TORSO_HALF_WIDTH, cy - 11, TORSO_HALF_WIDTH * 2, 22);
 
-  const arms = getArmOrientation(fighter.side);
+  const arms = getArmOrientation(fighter.facing);
   const topReach = getGloveReach(fighter, arms.top, opponent);
   const bottomReach = getGloveReach(fighter, arms.bottom, opponent);
 

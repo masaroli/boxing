@@ -28,7 +28,7 @@ Build a browser-based solo boxing game (`boxing` v1) that faithfully captures At
 14. As a mobile player holding my phone in portrait orientation, I want the boxing ring positioned cleanly above the joystick and punch button, so that my thumbs never obscure the fighters.
 15. As a mobile player holding my phone in landscape orientation, I want the joystick and punch button to flank the ring on the left and right sides, so that the ring maximizes vertical space while keeping controls ergonomic.
 16. As a player using mobile controls, I want my virtual joystick input quantized to the same 8 classic directions as keyboard input, so that movement feels authentically Atari and remains fair across devices for future online play.
-17. As a player in the ring, I want my boxer on the left always facing right and my opponent on the right always facing left without crossing sides, so that spacing and alignment stay true to Atari 2600 Boxing.
+17. As a player in the ring, I want both boxers to always face each other while colliding chest-to-chest when aligned, yet allowing either boxer to slip above or below the opponent and cross behind them to switch sides, so that escaping rope traps and turning the tables stays true to Atari 2600 Boxing.
 18. As a player throwing punches with a single button, I want the game to automatically throw my left or right arm based on my vertical alignment and angle to the opponent, so that combat stays fast and accessible while rewarding footwork.
 19. As a player landing punches, I want long-range jabs to award 1 point and close-range power punches to award 2 points, so that pressing inside carries a clear tactical reward.
 20. As a player defending myself without a dedicated block button, I want my resting/raised gloves to passively block punches thrown straight into them, so that positioning and vertical weaving create real offense-defense depth.
@@ -57,7 +57,7 @@ Build a browser-based solo boxing game (`boxing` v1) that faithfully captures At
 - **Combat Rules & Hit-Streak State**:
   - Round clock counts down from 60 seconds (`3600` ticks at 60 Hz) after a 1.5-second (`90` ticks) `"READY — FIGHT!"` pre-round lock.
   - First fighter to reach 50 points wins immediately by KO; at 0 ticks remaining, higher score wins by Decision, or equal scores resolve as DRAW.
-  - Fighters remain strictly left-facing-right (P1) and right-facing-left (P2/AI) without crossing sides.
+  - Fighters always face each other (`facing: 1 | -1`), colliding solidly when overlapping in 2D while allowing either fighter to slip above or below the opponent to cross behind them and dynamically switch sides.
   - Single punch trigger automatically selects left or right arm based on vertical offset to the opponent; close-range clean hits score 2 points (power punch), longer-range clean hits score 1 point (jab).
   - Resting/raised gloves present a passive blocking hitbox along the punch line so players use vertical movement and timing to slip around the guard.
   - Landed hits apply knockback and brief hit-stun; colliding with the ropes triggers a subtle rebound push and brief recovery guard so corner trapping stays rewarding without infinite stunlock.

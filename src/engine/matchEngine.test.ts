@@ -121,6 +121,37 @@ describe('matchEngine', () => {
     expect(afterPush.left.x).toBeLessThan(afterPush.right.x);
   });
 
+  it('lets boxers circle above or below each other to switch sides, flipping both facing directions and enabling punches from the new side', () => {
+    let state = createMatch({ seed: 51 });
+    expect(state.left.facing).toBe(1);
+    expect(state.right.facing).toBe(-1);
+
+    // Slip down below the opponent (vertically clear) and circle around to the right side of the ring
+    state = stepTicks(state, 20, { moveX: 0, moveY: 1, punch: false }).state;
+    state = stepTicks(state, 85, { moveX: 1, moveY: 0, punch: false }).state;
+
+    // P1 ('left') is now to the right of P2 ('right'), so both fighters automatically flipped facing!
+    expect(state.left.x).toBeGreaterThan(state.right.x + 20);
+    expect(state.left.facing).toBe(-1);
+    expect(state.right.facing).toBe(1);
+
+    // Step back up slightly above P2 and punch LEFT -> lands a clean hit knocking P2 toward the LEFT ropes
+    const rightXBefore = state.right.x;
+    for (let i = 0; i < 20; i++) {
+      const targetY = safeTargetY(state.right.y, -1);
+      const moveY = state.left.y < targetY - 0.5 ? 1 : state.left.y > targetY + 0.5 ? -1 : 0;
+      const moveX = state.left.x - state.right.x > 25 ? -1 : 0;
+      state = stepMatch(state, { moveX, moveY, punch: false }, IDLE_INPUT).state;
+    }
+
+    const swappedHit = throwAndSettle(state, 'left');
+    expect(swappedHit.events).toContainEqual(
+      expect.objectContaining({ type: 'punch-landed', attacker: 'left', defender: 'right' }),
+    );
+    expect(swappedHit.state.left.score).toBeGreaterThan(0);
+    expect(swappedHit.state.right.x).toBeLessThan(rightXBefore);
+  });
+
   it('passively blocks punches aligned with defender gloves with live-clamped reach, while angled punches land cleanly with clamped body contact', () => {
     // Walk left boxer dead-level (dy = 0) into range -> blocked by defender's resting glove
     let state = stepTicks(createMatch({ seed: 12 }), 34, { moveX: 1, moveY: 0, punch: false }).state;

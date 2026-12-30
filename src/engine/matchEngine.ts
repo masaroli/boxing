@@ -15,6 +15,7 @@ export const RING_BOUNDS = {
 
 export const FIGHTER_RADIUS = 10;
 export const MIN_FIGHTER_SEPARATION = FIGHTER_RADIUS * 2 + 2;
+export const MIN_VERTICAL_SEPARATION = 22;
 export const SHOULDER_OFFSET_Y = 9;
 export const RESTING_GLOVE_REACH = 10;
 export const FULL_PUNCH_REACH = 29;
@@ -55,6 +56,7 @@ const ROPE_STUNLOCK_GUARD_TICKS = 20;
 export type RopeWall = 'left' | 'right' | 'top' | 'bottom';
 
 export type AxisInput = -1 | 0 | 1;
+export type FacingDirection = -1 | 1;
 export type FighterSide = 'left' | 'right';
 export type Arm = 'left' | 'right';
 export type StreakColor = 'yellow' | 'red' | 'blue';
@@ -104,6 +106,7 @@ export interface ActiveKnockback {
 
 export interface FighterState {
   readonly side: FighterSide;
+  readonly facing: FacingDirection;
   readonly x: number;
   readonly y: number;
   readonly score: number;
@@ -174,19 +177,19 @@ export interface StepResult {
   readonly events: readonly MatchEvent[];
 }
 
-export function getArmOrientation(side: FighterSide): { readonly top: Arm; readonly bottom: Arm } {
-  return side === 'left'
+export function getArmOrientation(facing: FacingDirection): { readonly top: Arm; readonly bottom: Arm } {
+  return facing === 1
     ? { top: 'left', bottom: 'right' }
     : { top: 'right', bottom: 'left' };
 }
 
 export function getArmY(fighter: FighterState, arm: Arm): number {
-  const arms = getArmOrientation(fighter.side);
+  const arms = getArmOrientation(fighter.facing);
   return arm === arms.top ? fighter.y - SHOULDER_OFFSET_Y : fighter.y + SHOULDER_OFFSET_Y;
 }
 
 export function selectAutoArm(attacker: FighterState, defender: FighterState): Arm {
-  const arms = getArmOrientation(attacker.side);
+  const arms = getArmOrientation(attacker.facing);
   return defender.y > attacker.y ? arms.bottom : arms.top;
 }
 
@@ -231,7 +234,7 @@ export function getGloveReach(
     return rawReach;
   }
 
-  const dx = fighter.side === 'left' ? opponent.x - fighter.x : fighter.x - opponent.x;
+  const dx = (opponent.x - fighter.x) * fighter.facing;
   if (dx <= 0) {
     return rawReach;
   }
@@ -280,6 +283,7 @@ export function createMatch(options?: { seed?: number }): MatchState {
     rngState: seed,
     left: {
       side: 'left',
+      facing: 1,
       x: 118,
       y: centerY,
       score: 0,
@@ -293,6 +297,7 @@ export function createMatch(options?: { seed?: number }): MatchState {
     },
     right: {
       side: 'right',
+      facing: -1,
       x: 202,
       y: centerY,
       score: 0,
@@ -311,12 +316,6 @@ function clamp(value: number, min: number, max: number): number {
   if (value < min) return min;
   if (value > max) return max;
   return value;
-}
-
-function clampSeparatedX(side: FighterSide, desiredX: number): number {
-  return side === 'left'
-    ? clamp(desiredX, PLAYABLE_BOUNDS.minX, PLAYABLE_BOUNDS.maxX - MIN_FIGHTER_SEPARATION)
-    : clamp(desiredX, PLAYABLE_BOUNDS.minX + MIN_FIGHTER_SEPARATION, PLAYABLE_BOUNDS.maxX);
 }
 
 function tickFighterTimers(fighter: FighterState): FighterState {
@@ -345,45 +344,118 @@ function moveFighter(fighter: FighterState, input: PlayerInput): FighterState {
   };
 }
 
+function resolveAxisOverlap(
+  prevA: number,
+  prevB: number,
+  movedA: number,
+  movedB: number,
+  minSep: number,
+  minBound: number,
+  maxBound: number,
+): { a: number; b: number } {
+  const aIsLower = prevA <= prevB;
+  const lowPrev = aIsLower ? prevA : prevB;
+  const highPrev = aIsLower ? prevB : prevA;
+  const lowMoved = aIsLower ? movedA : movedB;
+  const highMoved = aIsLower ? movedB : movedA;
+
+  if (highMoved >= lowMoved + minSep) {
+    return { a: movedA, b: movedB };
+  }
+
+  const lowAdvanced = lowMoved > lowPrev;
+  const highAdvanced = highMoved < highPrev;
+
+  let nextLow = lowMoved;
+  let nextHigh = highMoved;
+
+  if (lowAdvanced && !highAdvanced) {
+    nextLow = clamp(highMoved - minSep, minBound, maxBound - minSep);
+  } else if (highAdvanced && !lowAdvanced) {
+    nextHigh = clamp(lowMoved + minSep, minBound + minSep, maxBound);
+  } else {
+    const overlap = lowMoved + minSep - highMoved;
+    const half = overlap / 2;
+    nextLow = clamp(lowMoved - half, minBound, maxBound - minSep);
+    nextHigh = clamp(highMoved + half, minBound + minSep, maxBound);
+  }
+
+  if (nextHigh - nextLow < minSep) {
+    if (nextLow <= minBound) {
+      nextHigh = nextLow + minSep;
+    } else {
+      nextLow = nextHigh - minSep;
+    }
+  }
+
+  return aIsLower ? { a: nextLow, b: nextHigh } : { a: nextHigh, b: nextLow };
+}
+
 function resolveFighterSeparation(
   prevLeft: FighterState,
   prevRight: FighterState,
   movedLeft: FighterState,
   movedRight: FighterState,
 ): { left: FighterState; right: FighterState } {
-  if (movedRight.x >= movedLeft.x + MIN_FIGHTER_SEPARATION) {
+  const dxAbs = Math.abs(movedLeft.x - movedRight.x);
+  const dyAbs = Math.abs(movedLeft.y - movedRight.y);
+
+  // When vertically clear (above/below opponent) or horizontally clear, boxers pass freely to switch sides
+  if (dxAbs >= MIN_FIGHTER_SEPARATION || dyAbs >= MIN_VERTICAL_SEPARATION) {
     return { left: movedLeft, right: movedRight };
   }
 
-  const leftAdvanced = movedLeft.x > prevLeft.x;
-  const rightAdvanced = movedRight.x < prevRight.x;
+  const wasSeparatedX = Math.abs(prevLeft.x - prevRight.x) >= MIN_FIGHTER_SEPARATION;
+  const wasSeparatedY = Math.abs(prevLeft.y - prevRight.y) >= MIN_VERTICAL_SEPARATION;
+  const overlapX = MIN_FIGHTER_SEPARATION - dxAbs;
+  const overlapY = MIN_VERTICAL_SEPARATION - dyAbs;
 
-  let nextLeftX = movedLeft.x;
-  let nextRightX = movedRight.x;
+  const resolveY = (wasSeparatedY && !wasSeparatedX) || (!wasSeparatedX && !wasSeparatedY && overlapY < overlapX);
 
-  if (leftAdvanced && !rightAdvanced) {
-    nextLeftX = clampSeparatedX('left', movedRight.x - MIN_FIGHTER_SEPARATION);
-  } else if (rightAdvanced && !leftAdvanced) {
-    nextRightX = clampSeparatedX('right', movedLeft.x + MIN_FIGHTER_SEPARATION);
-  } else {
-    const overlap = movedLeft.x + MIN_FIGHTER_SEPARATION - movedRight.x;
-    const half = overlap / 2;
-    nextLeftX = clampSeparatedX('left', movedLeft.x - half);
-    nextRightX = clampSeparatedX('right', movedRight.x + half);
+  if (resolveY) {
+    const { a, b } = resolveAxisOverlap(
+      prevLeft.y,
+      prevRight.y,
+      movedLeft.y,
+      movedRight.y,
+      MIN_VERTICAL_SEPARATION,
+      PLAYABLE_BOUNDS.minY,
+      PLAYABLE_BOUNDS.maxY,
+    );
+    return {
+      left: { ...movedLeft, y: a },
+      right: { ...movedRight, y: b },
+    };
   }
 
-  if (nextRightX - nextLeftX < MIN_FIGHTER_SEPARATION) {
-    if (nextLeftX <= PLAYABLE_BOUNDS.minX) {
-      nextRightX = nextLeftX + MIN_FIGHTER_SEPARATION;
-    } else {
-      nextLeftX = nextRightX - MIN_FIGHTER_SEPARATION;
-    }
-  }
-
+  const { a, b } = resolveAxisOverlap(
+    prevLeft.x,
+    prevRight.x,
+    movedLeft.x,
+    movedRight.x,
+    MIN_FIGHTER_SEPARATION,
+    PLAYABLE_BOUNDS.minX,
+    PLAYABLE_BOUNDS.maxX,
+  );
   return {
-    left: { ...movedLeft, x: nextLeftX },
-    right: { ...movedRight, x: nextRightX },
+    left: { ...movedLeft, x: a },
+    right: { ...movedRight, x: b },
   };
+}
+
+function syncFacing(
+  left: FighterState,
+  right: FighterState,
+): { left: FighterState; right: FighterState } {
+  if (right.x > left.x) {
+    if (left.facing === 1 && right.facing === -1) return { left, right };
+    return { left: { ...left, facing: 1 }, right: { ...right, facing: -1 } };
+  }
+  if (left.x > right.x) {
+    if (left.facing === -1 && right.facing === 1) return { left, right };
+    return { left: { ...left, facing: -1 }, right: { ...right, facing: 1 } };
+  }
+  return { left, right };
 }
 
 function advancePunch(
@@ -456,8 +528,8 @@ function evaluateAttackAgainstSnapshot(
     return { type: 'none' };
   }
 
-  const facing = attacker.side === 'left' ? 1 : -1;
-  const dx = attacker.side === 'left' ? defender.x - attacker.x : attacker.x - defender.x;
+  const facing = attacker.facing;
+  const dx = (defender.x - attacker.x) * facing;
   if (dx <= 0) {
     return { type: 'none' };
   }
@@ -567,10 +639,20 @@ function applyKnockbackStep(
       : PLAYABLE_BOUNDS.minX + ROPE_REBOUND_DISTANCE;
     nextVx = 0;
 
-    if (hitRightRope && nextX - nextOpponentX < MIN_FIGHTER_SEPARATION) {
-      nextOpponentX = clampSeparatedX('left', nextX - MIN_FIGHTER_SEPARATION);
-    } else if (hitLeftRope && nextOpponentX - nextX < MIN_FIGHTER_SEPARATION) {
-      nextOpponentX = clampSeparatedX('right', nextX + MIN_FIGHTER_SEPARATION);
+    if (Math.abs(nextY - opponent.y) < MIN_VERTICAL_SEPARATION) {
+      if (hitRightRope && opponent.x <= nextX && nextX - nextOpponentX < MIN_FIGHTER_SEPARATION) {
+        nextOpponentX = clamp(
+          nextX - MIN_FIGHTER_SEPARATION,
+          PLAYABLE_BOUNDS.minX,
+          PLAYABLE_BOUNDS.maxX - MIN_FIGHTER_SEPARATION,
+        );
+      } else if (hitLeftRope && opponent.x >= nextX && nextOpponentX - nextX < MIN_FIGHTER_SEPARATION) {
+        nextOpponentX = clamp(
+          nextX + MIN_FIGHTER_SEPARATION,
+          PLAYABLE_BOUNDS.minX + MIN_FIGHTER_SEPARATION,
+          PLAYABLE_BOUNDS.maxX,
+        );
+      }
     }
 
     nextHitStunTicks =
@@ -612,8 +694,8 @@ function applyKnockbackAndStun(
   tick: number,
   events: MatchEvent[],
 ): { attackerX: number; defender: FighterState } {
-  const facing = attacker.side === 'left' ? 1 : -1;
-  const arms = getArmOrientation(attacker.side);
+  const facing = attacker.facing;
+  const arms = getArmOrientation(attacker.facing);
   // Top arm sweeps inward from top -> snaps defender back & DOWN (+1);
   // bottom arm sweeps inward from bottom -> snaps defender back & UP (-1), enabling Atari 2600 rope ping-pong combos
   const verticalDir = arm === arms.top ? 1 : -1;
@@ -844,11 +926,13 @@ export function stepMatch(
   const movedLeft = moveFighter(timedLeft, leftInput);
   const movedRight = moveFighter(timedRight, rightInput);
   const separated = resolveFighterSeparation(timedLeft, timedRight, movedLeft, movedRight);
+  const faced = syncFacing(separated.left, separated.right);
 
-  const punchedLeft = advancePunch(separated.left, separated.right, leftInput, nextTick, events);
-  const punchedRight = advancePunch(separated.right, separated.left, rightInput, nextTick, events);
+  const punchedLeft = advancePunch(faced.left, faced.right, leftInput, nextTick, events);
+  const punchedRight = advancePunch(faced.right, faced.left, rightInput, nextTick, events);
 
-  const { left, right } = resolveSimultaneousAttacks(punchedLeft, punchedRight, nextTick, events);
+  const resolved = resolveSimultaneousAttacks(punchedLeft, punchedRight, nextTick, events);
+  const { left, right } = syncFacing(resolved.left, resolved.right);
 
   const outcome = resolveOutcome(left, right, nextTicksRemaining);
   if (outcome !== null) {
