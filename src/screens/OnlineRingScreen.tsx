@@ -72,7 +72,9 @@ export function OnlineRingScreen({
           </button>
         </header>
 
-        {sessionState.phase === 'waiting' && sessionState.roomCode ? (
+        {sessionState.phase === 'waiting' &&
+        sessionState.roomCode &&
+        sessionState.connectionStatus === 'connected' ? (
           <div className="online-room-waiting" role="status">
             <p className="online-room-label">ROOM CODE</p>
             <strong className="online-room-code" data-testid="online-room-code">
@@ -196,7 +198,7 @@ export function OnlineRingScreen({
           </div>
         )}
 
-        {hud.outcome && (
+        {hud.outcome ? (
           <div className="ring-overlay" role="status">
             <strong>{formatOutcome(hud.outcome, viewerSeat)}</strong>
             <p className="overlay-score">
@@ -212,6 +214,25 @@ export function OnlineRingScreen({
               </button>
             </div>
           </div>
+        ) : (
+          (sessionState.connectionStatus === 'closed' ||
+            sessionState.connectionStatus === 'error') && (
+            <div className="ring-overlay" role="alert">
+              <strong>DISCONNECTED</strong>
+              <p className="overlay-score">
+                {sessionState.errorMessage ?? 'Connection to server lost.'}
+              </p>
+              <div className="overlay-actions">
+                <button
+                  type="button"
+                  className="overlay-btn overlay-btn--primary"
+                  onClick={handleBack}
+                >
+                  MAIN SCREEN
+                </button>
+              </div>
+            </div>
+          )
         )}
       </div>
 

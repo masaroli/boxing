@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Worker configuration adds SQLite-backed `BoxingRoom` Durable Object migration (`new_sqlite_classes`), serves static frontend assets for SPA routes, routes `/api/*` and `/ws/*` to the Worker, and proxies cleanly in local Vite development
-- [ ] Shared wire protocol module defines typed client/server messages, unambiguous 4-character room code generation (excluding `O`, `0`, `I`, `1`), and a structured `MatchResult` payload emitted when an online bout finishes
-- [ ] `BoxingRoom` Durable Object runs the exact v1 deterministic 60 Hz simulation engine (`stepMatch` including the 90-tick `READY — FIGHT!` pre-round lock and opening bell), broadcasts 30 Hz snapshots plus discrete match events, and stops its simulation loop cleanly when idle or empty
-- [ ] Joining a non-existent room returns `ROOM_NOT_FOUND` and a third client joining an occupied room returns `ROOM_FULL` without disrupting the active players
-- [ ] Two connected clients can complete an online bout end-to-end using existing keyboard/touch 8-way + punch inputs, hearing retro SFX and seeing hit sparks and streak starbursts from authoritative server events without duplicate playback
-- [ ] Headless Vitest tests cover the room controller/protocol lifecycle and client WebSocket session adapter, and both frontend and Worker TypeScript builds pass cleanly
+- [x] Worker configuration adds SQLite-backed `BoxingRoom` Durable Object migration (`new_sqlite_classes`), serves static frontend assets for SPA routes, routes `/api/*` and `/ws/*` to the Worker, and proxies cleanly in local Vite development
+- [x] Shared wire protocol module defines typed client/server messages, unambiguous 4-character room code generation (excluding `O`, `0`, `I`, `1`), and a structured `MatchResult` payload emitted when an online bout finishes
+- [x] `BoxingRoom` Durable Object runs the exact v1 deterministic 60 Hz simulation engine (`stepMatch` including the 90-tick `READY — FIGHT!` pre-round lock and opening bell), broadcasts 30 Hz snapshots plus discrete match events, and stops its simulation loop cleanly when idle or empty
+- [x] Joining a non-existent room returns `ROOM_NOT_FOUND` and a third client joining an occupied room returns `ROOM_FULL` without disrupting the active players
+- [x] Two connected clients can complete an online bout end-to-end using existing keyboard/touch 8-way + punch inputs, hearing retro SFX and seeing hit sparks and streak starbursts from authoritative server events without duplicate playback
+- [x] Headless Vitest tests cover the room controller/protocol lifecycle and client WebSocket session adapter, and both frontend and Worker TypeScript builds pass cleanly

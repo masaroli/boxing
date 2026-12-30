@@ -48,57 +48,54 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
   onMatchEventsRef.current = onMatchEvents;
 
   const effectsRef = useRef<RingEffectsState>(EMPTY_RING_EFFECTS);
+  const pendingEventsRef = useRef<MatchEvent[]>([]);
+  const lastWalkTickRef = useRef<number>(-1);
   const hitStopSnapshotRef = useRef<MatchState | null>(null);
   const accumulatorRef = useRef(0);
   const lastHudRef = useRef<HudSnapshot>(hud);
+
+  const isInRing = sessionState.phase === 'playing' || sessionState.phase === 'ended';
 
   const getSkins = (state: OnlineSessionState): PixelRenderOptions => ({
     leftSkin: resolveSkinById(state.leftSkinId),
     rightSkin: resolveSkinById(state.rightSkinId),
   });
 
-  // Subscribe to online room state and discrete authoritative match events
+  const syncHud = (nextHud: HudSnapshot) => {
+    if (!isSameHud(lastHudRef.current, nextHud)) {
+      lastHudRef.current = nextHud;
+      setHud(nextHud);
+    }
+  };
+
+  // Subscribe to online room state and buffer discrete authoritative match events
   useEffect(() => {
+    const unsubscribeEvents = onlineClient.onEvents((events) => {
+      onMatchEventsRef.current?.(events);
+      pendingEventsRef.current.push(...events);
+    });
+
     const unsubscribeState = onlineClient.subscribe((next) => {
       const prevPhase = sessionRef.current.phase;
       sessionRef.current = next;
       if (prevPhase !== 'playing' && next.phase === 'playing') {
         effectsRef.current = EMPTY_RING_EFFECTS;
+        pendingEventsRef.current = [];
+        lastWalkTickRef.current = -1;
         hitStopSnapshotRef.current = null;
         accumulatorRef.current = 0;
+        touchRef.current?.reset();
       }
       setSessionState(next);
-      if (next.matchState) {
-        const nextHud = toHudSnapshot(next.matchState, effectsRef.current);
-        if (!isSameHud(lastHudRef.current, nextHud)) {
-          lastHudRef.current = nextHud;
-          setHud(nextHud);
-        }
-      } else if (!isSameHud(lastHudRef.current, EMPTY_HUD_SNAPSHOT)) {
-        lastHudRef.current = EMPTY_HUD_SNAPSHOT;
-        setHud(EMPTY_HUD_SNAPSHOT);
-      }
-    });
 
-    const unsubscribeEvents = onlineClient.onEvents((events) => {
-      onMatchEventsRef.current?.(events);
-      const currentMatch = sessionRef.current.matchState;
-      const prevHitStop = effectsRef.current.hitStopTicks;
-      effectsRef.current = stepRingEffects(
-        effectsRef.current,
-        events,
-        currentMatch
-          ? {
-              left: { x: currentMatch.left.x, y: currentMatch.left.y },
-              right: { x: currentMatch.right.x, y: currentMatch.right.y },
-            }
-          : undefined,
-      );
-      if (currentMatch && effectsRef.current.hitStopTicks > prevHitStop) {
-        hitStopSnapshotRef.current =
-          currentMatch.outcome?.reason === 'ko'
-            ? { ...currentMatch, outcome: null }
-            : currentMatch;
+      if (next.matchState) {
+        const hasPendingKo = pendingEventsRef.current.some(
+          (e) => e.type === 'match-ended' && e.outcome.reason === 'ko',
+        );
+        const computed = toHudSnapshot(next.matchState, effectsRef.current);
+        syncHud(hasPendingKo ? { ...computed, outcome: null } : computed);
+      } else {
+        syncHud(EMPTY_HUD_SNAPSHOT);
       }
     });
 
@@ -108,9 +105,16 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
     };
   }, [onlineClient]);
 
-  // 60 Hz input sampling + visual VFX stepping + canvas presentation
+  // Attach gameplay keyboard controller + 60 Hz VFX/presentation loop ONLY while in the ring
   useEffect(() => {
+    if (!isInRing) {
+      return;
+    }
+
     const keyboard = createKeyboardController(window);
+    keyboard.reset();
+    touchRef.current?.reset();
+
     let rafId = 0;
     let lastTimestamp: number | null = null;
 
@@ -133,10 +137,42 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
 
       accumulatorRef.current += deltaMs;
       while (accumulatorRef.current >= FIXED_STEP_MS) {
-        effectsRef.current = stepRingEffects(effectsRef.current, []);
-        if (effectsRef.current.hitStopTicks === 0) {
+        const prevHitStop = effectsRef.current.hitStopTicks;
+        const prevWalk = effectsRef.current.walk;
+        const batch = pendingEventsRef.current.length > 0 ? pendingEventsRef.current : [];
+        if (batch.length > 0) {
+          pendingEventsRef.current = [];
+        }
+
+        const hasFreshPosition =
+          currentMatch !== null && currentMatch.tick !== lastWalkTickRef.current;
+        if (hasFreshPosition && currentMatch) {
+          lastWalkTickRef.current = currentMatch.tick;
+        }
+
+        const stepped = stepRingEffects(
+          effectsRef.current,
+          batch,
+          hasFreshPosition && currentMatch
+            ? {
+                left: { x: currentMatch.left.x, y: currentMatch.left.y },
+                right: { x: currentMatch.right.x, y: currentMatch.right.y },
+              }
+            : undefined,
+        );
+        // Preserve walk visual between 30 Hz snapshots so fighters never flicker out of walk cycle on odd 60 Hz frames
+        effectsRef.current =
+          !hasFreshPosition && currentMatch !== null ? { ...stepped, walk: prevWalk } : stepped;
+
+        if (currentMatch && effectsRef.current.hitStopTicks > prevHitStop) {
+          hitStopSnapshotRef.current =
+            currentMatch.outcome?.reason === 'ko'
+              ? { ...currentMatch, outcome: null }
+              : currentMatch;
+        } else if (effectsRef.current.hitStopTicks === 0) {
           hitStopSnapshotRef.current = null;
         }
+
         accumulatorRef.current -= FIXED_STEP_MS;
       }
 
@@ -150,11 +186,7 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
           renderMatchRing(ctx, visualState, effectsRef.current, getSkins(currentSession));
         }
 
-        const nextHud = toHudSnapshot(currentMatch, effectsRef.current);
-        if (!isSameHud(lastHudRef.current, nextHud)) {
-          lastHudRef.current = nextHud;
-          setHud(nextHud);
-        }
+        syncHud(toHudSnapshot(currentMatch, effectsRef.current));
       }
 
       rafId = window.requestAnimationFrame(frame);
@@ -166,7 +198,7 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
       window.cancelAnimationFrame(rafId);
       keyboard.dispose();
     };
-  }, [onlineClient]);
+  }, [isInRing, onlineClient]);
 
   return {
     canvasRef,

@@ -40,6 +40,7 @@ interface SeatSlot {
   socket: RoomSocket;
   input: PlayerInput;
   pendingPunch: boolean;
+  pendingPunchRelease: boolean;
   lastReceivedSeq: number;
   lastProcessedSeq: number;
 }
@@ -75,22 +76,6 @@ export class BoxingRoomCore {
     this.tickCount = 0;
     this.pendingEvents = [];
     return true;
-  }
-
-  getRoomInfo(): {
-    readonly exists: boolean;
-    readonly full: boolean;
-    readonly phase: RoomPhase;
-    readonly roomCode: string;
-  } {
-    const full =
-      this.phase !== 'waiting' || (this.seats.left !== null && this.seats.right !== null);
-    return {
-      exists: this.created,
-      full,
-      phase: this.phase,
-      roomCode: this.roomCode,
-    };
   }
 
   connect(socket: RoomSocket): FighterSide | null {
@@ -154,8 +139,12 @@ export class BoxingRoomCore {
       if (parsed.seq <= slot.lastReceivedSeq) {
         return;
       }
+      const prevPunch = slot.input.punch;
       slot.lastReceivedSeq = parsed.seq;
       slot.input = parsed.input;
+      if (prevPunch && !parsed.input.punch) {
+        slot.pendingPunchRelease = true;
+      }
       if (parsed.input.punch) {
         slot.pendingPunch = true;
       }
@@ -169,11 +158,21 @@ export class BoxingRoomCore {
     this.seats[seat] = null;
 
     if (this.seats.left === null && this.seats.right === null) {
-      this.stopSimulation();
+      this.resetEmptyRoom();
       return;
     }
 
     this.broadcastRoomState();
+  }
+
+  private resetEmptyRoom(): void {
+    this.stopSimulation();
+    this.created = false;
+    this.roomCode = '';
+    this.phase = 'waiting';
+    this.matchState = null;
+    this.tickCount = 0;
+    this.pendingEvents = [];
   }
 
   private claimAvailableSeat(socket: RoomSocket): FighterSide | null {
@@ -292,7 +291,17 @@ export class BoxingRoomCore {
     slot.lastProcessedSeq = slot.lastReceivedSeq;
     if (inReadyLock) {
       slot.pendingPunch = false;
+      slot.pendingPunchRelease = false;
       return IDLE_INPUT;
+    }
+    // Preserve rapid release->press rising edges arriving within one server tick
+    if (slot.pendingPunchRelease) {
+      slot.pendingPunchRelease = false;
+      return {
+        moveX: slot.input.moveX,
+        moveY: slot.input.moveY,
+        punch: false,
+      };
     }
     const punch = slot.input.punch || slot.pendingPunch;
     slot.pendingPunch = false;
@@ -366,6 +375,7 @@ function createSeatSlot(socket: RoomSocket): SeatSlot {
     socket,
     input: IDLE_INPUT,
     pendingPunch: false,
+    pendingPunchRelease: false,
     lastReceivedSeq: 0,
     lastProcessedSeq: 0,
   };

@@ -180,6 +180,44 @@ describe('createWebSocketOnlineClient', () => {
       errorCode: 'ROOM_NOT_FOUND',
       errorMessage: 'Room not found.',
     });
+
+    await client.joinRoom('ABCD');
+    sockets[1].emitOpen();
+    sockets[1].emitServer({
+      type: 'error',
+      code: 'ROOM_FULL',
+      message: 'Room is already full.',
+    });
+    sockets[1].close(4009, 'ROOM_FULL');
+
+    expect(client.getState()).toMatchObject({
+      connectionStatus: 'error',
+      errorCode: 'ROOM_FULL',
+      errorMessage: 'Room is already full.',
+    });
+  });
+
+  it('cancels an in-flight createRoom request if disconnect() is called before the response resolves', async () => {
+    let resolveFetch!: (res: { ok: boolean; status: number; json: () => Promise<unknown> }) => void;
+    const createSocket = vi.fn();
+    const client = createWebSocketOnlineClient({
+      baseOrigin: 'http://localhost:5173',
+      fetchFn: () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+      createSocket,
+    });
+
+    const pending = client.createRoom();
+    client.disconnect();
+
+    resolveFetch({ ok: true, status: 201, json: async () => ({ roomCode: 'ABCD' }) });
+    const code = await pending;
+
+    expect(code).toBeNull();
+    expect(createSocket).not.toHaveBeenCalled();
+    expect(client.getState().connectionStatus).toBe('idle');
   });
 
   it('rejects invalid room codes locally without opening a socket', async () => {

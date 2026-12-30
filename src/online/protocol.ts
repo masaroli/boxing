@@ -7,6 +7,8 @@ import type {
   PlayerInput,
 } from '../engine/matchEngine';
 
+export const PROTOCOL_VERSION = 1 as const;
+
 /**
  * Unambiguous 32-character uppercase alphabet excluding O, 0, I, and 1.
  */
@@ -106,11 +108,15 @@ export function normalizeRoomCode(raw: string): string | null {
 }
 
 export function serializeMessage(message: ClientMessage | ServerMessage): string {
-  return JSON.stringify(message);
+  return JSON.stringify({ v: PROTOCOL_VERSION, ...message });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidVersion(value: unknown): boolean {
+  return value === undefined || value === PROTOCOL_VERSION;
 }
 
 function isAxis(value: unknown): value is AxisInput {
@@ -134,8 +140,48 @@ function isRoomErrorCode(value: unknown): value is RoomErrorCode {
 }
 
 function isProcessedSeqs(value: unknown): value is ProcessedInputSeqs {
+  return isRecord(value) && isNonNegativeInt(value.left) && isNonNegativeInt(value.right);
+}
+
+function isFighterStateLike(value: unknown): boolean {
   return (
-    isRecord(value) && isNonNegativeInt(value.left) && isNonNegativeInt(value.right)
+    isRecord(value) &&
+    isFighterSide(value.side) &&
+    typeof value.x === 'number' &&
+    typeof value.y === 'number' &&
+    typeof value.score === 'number'
+  );
+}
+
+function isMatchOutcomeLike(value: unknown): value is MatchOutcome {
+  if (!isRecord(value)) return false;
+  if (value.reason === 'draw') return true;
+  return (value.reason === 'ko' || value.reason === 'decision') && isFighterSide(value.winner);
+}
+
+function isMatchStateLike(value: unknown): value is MatchState {
+  return (
+    isRecord(value) &&
+    isNonNegativeInt(value.tick) &&
+    isNonNegativeInt(value.ticksRemaining) &&
+    isNonNegativeInt(value.readyTicksRemaining) &&
+    (value.status === 'playing' || value.status === 'finished') &&
+    (value.outcome === null || isMatchOutcomeLike(value.outcome)) &&
+    isFighterStateLike(value.left) &&
+    isFighterStateLike(value.right)
+  );
+}
+
+function isMatchResultLike(value: unknown): value is MatchResult {
+  return (
+    isRecord(value) &&
+    typeof value.roomCode === 'string' &&
+    typeof value.leftSkinId === 'string' &&
+    typeof value.rightSkinId === 'string' &&
+    typeof value.leftScore === 'number' &&
+    typeof value.rightScore === 'number' &&
+    isNonNegativeInt(value.durationTicks) &&
+    isMatchOutcomeLike(value.outcome)
   );
 }
 
@@ -146,7 +192,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   } catch {
     return null;
   }
-  if (!isRecord(parsed)) return null;
+  if (!isRecord(parsed) || !isValidVersion(parsed.v)) return null;
 
   if (parsed.type === 'input') {
     if (!isNonNegativeInt(parsed.seq) || !isRecord(parsed.input)) {
@@ -173,7 +219,9 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   } catch {
     return null;
   }
-  if (!isRecord(parsed) || typeof parsed.type !== 'string') return null;
+  if (!isRecord(parsed) || !isValidVersion(parsed.v) || typeof parsed.type !== 'string') {
+    return null;
+  }
 
   switch (parsed.type) {
     case 'welcome':
@@ -218,15 +266,15 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     case 'snapshot':
       if (
         isNonNegativeInt(parsed.tick) &&
-        isRecord(parsed.state) &&
+        isMatchStateLike(parsed.state) &&
         Array.isArray(parsed.events) &&
         isProcessedSeqs(parsed.lastProcessedSeq)
       ) {
         return {
           type: 'snapshot',
           tick: parsed.tick,
-          state: parsed.state as unknown as MatchState,
-          events: parsed.events as unknown as readonly MatchEvent[],
+          state: parsed.state,
+          events: parsed.events as readonly MatchEvent[],
           lastProcessedSeq: parsed.lastProcessedSeq,
         };
       }
@@ -234,16 +282,16 @@ export function parseServerMessage(raw: string): ServerMessage | null {
 
     case 'match_end':
       if (
-        isRecord(parsed.result) &&
-        isRecord(parsed.state) &&
+        isMatchResultLike(parsed.result) &&
+        isMatchStateLike(parsed.state) &&
         Array.isArray(parsed.events) &&
         isProcessedSeqs(parsed.lastProcessedSeq)
       ) {
         return {
           type: 'match_end',
-          result: parsed.result as unknown as MatchResult,
-          state: parsed.state as unknown as MatchState,
-          events: parsed.events as unknown as readonly MatchEvent[],
+          result: parsed.result,
+          state: parsed.state,
+          events: parsed.events as readonly MatchEvent[],
           lastProcessedSeq: parsed.lastProcessedSeq,
         };
       }

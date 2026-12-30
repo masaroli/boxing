@@ -1,4 +1,3 @@
-import { pickContrastingOpponent, ROSTER } from '../art/skins';
 import type {
   FighterSide,
   MatchEvent,
@@ -6,6 +5,8 @@ import type {
   PlayerInput,
 } from '../engine/matchEngine';
 import {
+  DEFAULT_ONLINE_LEFT_SKIN_ID,
+  DEFAULT_ONLINE_RIGHT_SKIN_ID,
   normalizeRoomCode,
   parseServerMessage,
   serializeMessage,
@@ -64,8 +65,6 @@ export interface WebSocketOnlineClientDeps {
 }
 
 const WS_OPEN = 1;
-const DEFAULT_LEFT_SKIN_ID = ROSTER[0].id;
-const DEFAULT_RIGHT_SKIN_ID = pickContrastingOpponent(ROSTER[0]).id;
 
 export const INITIAL_ONLINE_SESSION_STATE: OnlineSessionState = {
   connectionStatus: 'idle',
@@ -73,8 +72,8 @@ export const INITIAL_ONLINE_SESSION_STATE: OnlineSessionState = {
   seat: null,
   phase: null,
   connectedSeats: [],
-  leftSkinId: DEFAULT_LEFT_SKIN_ID,
-  rightSkinId: DEFAULT_RIGHT_SKIN_ID,
+  leftSkinId: DEFAULT_ONLINE_LEFT_SKIN_ID,
+  rightSkinId: DEFAULT_ONLINE_RIGHT_SKIN_ID,
   matchState: null,
   matchResult: null,
   errorCode: null,
@@ -105,6 +104,7 @@ export function createWebSocketOnlineClient(
 
   let state: OnlineSessionState = INITIAL_ONLINE_SESSION_STATE;
   let socket: ClientWebSocketLike | null = null;
+  let connectionGeneration = 0;
   let seq = 0;
   let lastSentInput: PlayerInput | null = null;
   let lastDispatchedTick = -1;
@@ -197,27 +197,28 @@ export function createWebSocketOnlineClient(
           if (isFreshTick) {
             lastDispatchedTick = msg.tick;
           }
+          // Emit discrete events before state notification so consumers can queue VFX/hit-stop before HUD evaluation
+          if (isFreshTick && msg.events.length > 0) {
+            emitEvents(msg.events);
+          }
           updateState({
             phase: 'playing',
             matchState: msg.state,
           });
-          if (isFreshTick && msg.events.length > 0) {
-            emitEvents(msg.events);
-          }
           break;
         }
 
         case 'match_end': {
           const shouldDispatch = !matchEndDispatched;
           matchEndDispatched = true;
+          if (shouldDispatch && msg.events.length > 0) {
+            emitEvents(msg.events);
+          }
           updateState({
             phase: 'ended',
             matchState: msg.state,
             matchResult: msg.result,
           });
-          if (shouldDispatch && msg.events.length > 0) {
-            emitEvents(msg.events);
-          }
           break;
         }
 
@@ -269,6 +270,7 @@ export function createWebSocketOnlineClient(
     },
 
     async createRoom(): Promise<string | null> {
+      const generation = ++connectionGeneration;
       teardownSocket();
       updateState({
         ...INITIAL_ONLINE_SESSION_STATE,
@@ -277,6 +279,9 @@ export function createWebSocketOnlineClient(
 
       try {
         const res = await fetchFn('/api/rooms', { method: 'POST' });
+        if (generation !== connectionGeneration) {
+          return null;
+        }
         if (!res.ok) {
           updateState({
             connectionStatus: 'error',
@@ -286,6 +291,9 @@ export function createWebSocketOnlineClient(
           return null;
         }
         const data = (await res.json()) as { roomCode?: unknown };
+        if (generation !== connectionGeneration) {
+          return null;
+        }
         const code = typeof data.roomCode === 'string' ? normalizeRoomCode(data.roomCode) : null;
         if (!code) {
           updateState({
@@ -298,6 +306,9 @@ export function createWebSocketOnlineClient(
         connectToRoom(code);
         return code;
       } catch {
+        if (generation !== connectionGeneration) {
+          return null;
+        }
         updateState({
           connectionStatus: 'error',
           errorCode: 'CONNECTION_FAILED',
@@ -308,6 +319,7 @@ export function createWebSocketOnlineClient(
     },
 
     async joinRoom(rawCode: string): Promise<void> {
+      connectionGeneration += 1;
       const code = normalizeRoomCode(rawCode);
       if (!code) {
         teardownSocket();
@@ -335,6 +347,7 @@ export function createWebSocketOnlineClient(
     },
 
     disconnect(): void {
+      connectionGeneration += 1;
       teardownSocket();
       seq = 0;
       lastSentInput = null;

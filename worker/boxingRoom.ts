@@ -11,7 +11,6 @@ const MAX_STEPS_PER_WAKEUP = 4;
  */
 export class BoxingRoom implements DurableObject {
   private readonly core: BoxingRoomCore;
-  private readonly socketAdapters = new WeakMap<WebSocket, RoomSocket>();
   private intervalId: ReturnType<typeof setInterval> | null = null;
   private lastTickAtMs = 0;
   private accumulatorMs = 0;
@@ -48,10 +47,6 @@ export class BoxingRoom implements DurableObject {
       return Response.json({ roomCode }, { status: 201 });
     }
 
-    if (request.method === 'GET' && url.pathname === '/status') {
-      return Response.json(this.core.getRoomInfo(), { status: 200 });
-    }
-
     if (url.pathname === '/ws') {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return new Response('Expected WebSocket upgrade.', { status: 426 });
@@ -62,7 +57,10 @@ export class BoxingRoom implements DurableObject {
       const server = pair[1];
       server.accept();
 
-      const adapter = this.getOrCreateAdapter(server);
+      const adapter: RoomSocket = {
+        send: (payload: string) => server.send(payload),
+        close: (code?: number, reason?: string) => server.close(code, reason),
+      };
 
       server.addEventListener('message', (event: MessageEvent) => {
         if (typeof event.data === 'string') {
@@ -85,17 +83,6 @@ export class BoxingRoom implements DurableObject {
     }
 
     return new Response('Not Found', { status: 404 });
-  }
-
-  private getOrCreateAdapter(ws: WebSocket): RoomSocket {
-    const existing = this.socketAdapters.get(ws);
-    if (existing) return existing;
-    const adapter: RoomSocket = {
-      send: (payload: string) => ws.send(payload),
-      close: (code?: number, reason?: string) => ws.close(code, reason),
-    };
-    this.socketAdapters.set(ws, adapter);
-    return adapter;
   }
 
   private startFixedLoop(onTick: () => void): void {

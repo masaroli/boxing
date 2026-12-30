@@ -14,6 +14,14 @@ export interface Env {
 
 const MAX_ROOM_CODE_ATTEMPTS = 5;
 
+function decodeRoomCodeParam(rawParam: string): string | null {
+  try {
+    return normalizeRoomCode(decodeURIComponent(rawParam));
+  } catch {
+    return null;
+  }
+}
+
 function rejectWebSocketNotFound(): Response {
   const pair = new WebSocketPair();
   const client = pair[0];
@@ -44,6 +52,7 @@ export default {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ roomCode }),
         });
+        await initRes.body?.cancel();
         if (initRes.status === 201) {
           return Response.json({ roomCode }, { status: 201 });
         }
@@ -54,32 +63,13 @@ export default {
       );
     }
 
-    // GET /api/rooms/:code — inspect room availability
-    const roomApiMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)$/);
-    if (request.method === 'GET' && roomApiMatch) {
-      const code = normalizeRoomCode(decodeURIComponent(roomApiMatch[1]));
-      if (!code) {
-        return Response.json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' }, { status: 404 });
-      }
-      const stub = env.BOXING_ROOM.get(env.BOXING_ROOM.idFromName(code));
-      const statusRes = await stub.fetch('https://room/status');
-      const info = (await statusRes.json()) as { exists: boolean; full: boolean; phase: string };
-      if (!info.exists) {
-        return Response.json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' }, { status: 404 });
-      }
-      if (info.full) {
-        return Response.json({ error: 'ROOM_FULL', message: 'Room is already full.' }, { status: 409 });
-      }
-      return Response.json(info, { status: 200 });
-    }
-
     // GET /ws/rooms/:code — upgrade to WebSocket inside the target BoxingRoom DO
     const roomWsMatch = url.pathname.match(/^\/ws\/rooms\/([^/]+)$/);
     if (roomWsMatch) {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
         return new Response('Expected WebSocket upgrade.', { status: 426 });
       }
-      const code = normalizeRoomCode(decodeURIComponent(roomWsMatch[1]));
+      const code = decodeRoomCodeParam(roomWsMatch[1]);
       if (!code) {
         return rejectWebSocketNotFound();
       }

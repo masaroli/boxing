@@ -194,7 +194,7 @@ describe('BoxingRoomCore', () => {
     }
   });
 
-  it('stops the simulation loop cleanly when all clients disconnect', () => {
+  it('stops the simulation loop cleanly and resets the room when all clients disconnect', () => {
     const { room, isLoopRunning, getStopCount } = createRoomWithClock();
     room.init('D4F6');
     const p1 = new FakeSocket();
@@ -207,5 +207,13 @@ describe('BoxingRoomCore', () => {
     room.disconnect(p2);
     expect(isLoopRunning()).toBe(false);
     expect(getStopCount()).toBeGreaterThanOrEqual(1);
+
+    // Abandoned/empty room returns ROOM_NOT_FOUND and allows code reuse
+    const lateJoiner = new FakeSocket();
+    expect(room.connect(lateJoiner)).toBeNull();
+    expect(lateJoiner.sent).toEqual([
+      expect.objectContaining({ type: 'error', code: 'ROOM_NOT_FOUND' }),
+    ]);
+    expect(room.init('D4F6')).toBe(true);
   });
 });

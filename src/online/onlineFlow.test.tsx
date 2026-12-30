@@ -227,7 +227,64 @@ describe('Online Room End-to-End Flow', () => {
     });
   });
 
-  it('shows ROOM NOT FOUND when joining an uncreated room code', async () => {
+  it('triggers punch SFX and Batman streak callout from authoritative server events without duplicate playback', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+    const { engine: audioEngine, sfxLog } = createMockAudioEngine();
+
+    render(<App audioEngine={audioEngine} onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('button', { name: /online room/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Clear READY lock, walk P1 up to idle P2 and angle slightly off-center to slip past passive glove guard
+    act(() => {
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+      p1Client.sendInput({ moveX: 1, moveY: -1, punch: false });
+      server.advanceRoomTicks('ABCD', 8);
+      p1Client.sendInput({ moveX: 1, moveY: 0, punch: false });
+      server.advanceRoomTicks('ABCD', 30);
+    });
+
+    for (let hit = 0; hit < 16; hit++) {
+      act(() => {
+        // Re-align vertically slightly off-center (toward center of ring when rival hits top/bottom ropes)
+        const state = p1Client.getState().matchState;
+        const targetY = state ? state.right.y + (state.right.y < 100 ? 8 : -8) : 100;
+        const dy = state ? targetY - state.left.y : 0;
+        const moveY = dy > 2 ? 1 : dy < -2 ? -1 : 0;
+        p1Client.sendInput({ moveX: 1, moveY, punch: false });
+        server.advanceRoomTicks('ABCD', 18);
+        p1Client.sendInput({ moveX: 1, moveY: 0, punch: true });
+        server.advanceRoomTicks('ABCD', 4);
+        p1Client.sendInput({ moveX: 1, moveY: 0, punch: false });
+        server.advanceRoomTicks('ABCD', 18);
+        vi.advanceTimersByTime(34);
+      });
+      if (screen.queryByTestId('streak-callout')) {
+        break;
+      }
+    }
+
+    expect(screen.getByTestId('streak-callout')).toHaveTextContent('Flurry!');
+    expect(sfxLog.filter((id) => id === 'streak-flurry')).toHaveLength(1);
+    expect(sfxLog.some((id) => id === 'jab' || id === 'power')).toBe(true);
+
+    act(() => {
+      p2Client.disconnect();
+    });
+  });
+
+  it('shows ROOM NOT FOUND when joining an uncreated room code and does not hijack arrow keys in the input', async () => {
     const server = createInMemoryRoomServer();
     const guestClient = server.makeClient();
 
@@ -235,7 +292,12 @@ describe('Online Room End-to-End Flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /press start/i }));
     fireEvent.click(screen.getByRole('button', { name: /online room/i }));
 
-    fireEvent.change(screen.getByLabelText(/room code/i), { target: { value: 'ZZZZ' } });
+    const input = screen.getByLabelText(/room code/i);
+    const arrowEvent = new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', cancelable: true });
+    input.dispatchEvent(arrowEvent);
+    expect(arrowEvent.defaultPrevented).toBe(false);
+
+    fireEvent.change(input, { target: { value: 'ZZZZ' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /join room/i }));
       await Promise.resolve();

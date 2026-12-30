@@ -128,10 +128,22 @@ describe('online protocol', () => {
       }
     });
 
-    it('rejects malformed or unknown server payloads', () => {
+    it('rejects malformed, version-mismatched, or structurally invalid server payloads', () => {
       expect(parseServerMessage('not json')).toBeNull();
+      expect(parseServerMessage(JSON.stringify({ v: 999, type: 'error', code: 'ROOM_FULL', message: 'Full' }))).toBeNull();
       expect(parseServerMessage(JSON.stringify({ type: 'error', code: 'BOGUS' }))).toBeNull();
       expect(parseServerMessage(JSON.stringify({ type: 'welcome', seat: 'center' }))).toBeNull();
+      expect(
+        parseServerMessage(
+          JSON.stringify({
+            type: 'snapshot',
+            tick: 1,
+            state: {},
+            events: [],
+            lastProcessedSeq: { left: 0, right: 0 },
+          }),
+        ),
+      ).toBeNull();
     });
   });
 });
