@@ -15,12 +15,13 @@ export interface TitleScreenProps {
   readonly initialPhase?: IntroPhase;
   readonly muted: boolean;
   readonly difficulty: AiDifficulty;
+  readonly pendingInviteCode?: string | null;
   readonly onPressStart?: () => void;
   readonly onToggleMuted: () => void;
   readonly onCycleDifficulty: (delta?: 1 | -1) => void;
   readonly onPlaySfx?: (id: SfxId) => void;
   readonly onSelectCharacter: () => void;
-  readonly onOpenOnlineRoom?: () => void;
+  readonly onOpenOnlineFight: () => void;
 }
 
 const DEFAULT_SELECTED_ITEM: Record<Exclude<IntroPhase, 'attract'>, IntroMenuItemId> = {
@@ -32,12 +33,13 @@ export function TitleScreen({
   initialPhase = 'attract',
   muted,
   difficulty,
+  pendingInviteCode = null,
   onPressStart,
   onToggleMuted,
   onCycleDifficulty,
   onPlaySfx,
   onSelectCharacter,
-  onOpenOnlineRoom,
+  onOpenOnlineFight,
 }: TitleScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [phase, setPhase] = useState<IntroPhase>(initialPhase);
@@ -45,8 +47,8 @@ export function TitleScreen({
     initialPhase === 'options' ? DEFAULT_SELECTED_ITEM.options : DEFAULT_SELECTED_ITEM.menu,
   );
 
-  const stateRef = useRef({ phase, selectedItemId, muted, difficulty });
-  stateRef.current = { phase, selectedItemId, muted, difficulty };
+  const stateRef = useRef({ phase, selectedItemId, muted, difficulty, pendingInviteCode });
+  stateRef.current = { phase, selectedItemId, muted, difficulty, pendingInviteCode };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -63,6 +65,7 @@ export function TitleScreen({
         selectedItemId: stateRef.current.selectedItemId,
         muted: stateRef.current.muted,
         difficulty: stateRef.current.difficulty,
+        pendingInviteCode: stateRef.current.pendingInviteCode,
       });
       frame.present(ctx);
       rafId = window.requestAnimationFrame(tick);
@@ -72,8 +75,7 @@ export function TitleScreen({
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
-  const menuRows =
-    phase === 'attract' ? [] : getIntroMenuRows(phase, muted, difficulty);
+  const menuRows = phase === 'attract' ? [] : getIntroMenuRows(phase, muted, difficulty);
 
   const unlockToMenu = () => {
     onPressStart?.();
@@ -85,6 +87,9 @@ export function TitleScreen({
     switch (itemId) {
       case 'select':
         onSelectCharacter();
+        break;
+      case 'online':
+        onOpenOnlineFight();
         break;
       case 'options':
         onPlaySfx?.('menu-confirm');
@@ -167,12 +172,20 @@ export function TitleScreen({
           className="pixel-canvas intro-canvas"
         />
 
+        {phase === 'attract' && pendingInviteCode && (
+          <div className="sr-only" role="status" data-testid="invite-gate-badge">
+            JOINING ROOM {pendingInviteCode}
+          </div>
+        )}
+
         {phase === 'attract' && (
           <button
             type="button"
             className="hit-press-start"
             data-keyboard-delegated="true"
-            aria-label="Press Start"
+            aria-label={
+              pendingInviteCode ? `Press Start to join room ${pendingInviteCode}` : 'Press Start'
+            }
             onClick={(event) => {
               event.stopPropagation();
               unlockToMenu();
@@ -222,18 +235,6 @@ export function TitleScreen({
               />
             ))}
           </div>
-        )}
-        {phase === 'menu' && onOpenOnlineRoom && (
-          <button
-            type="button"
-            className="title-online-trigger"
-            onClick={(event) => {
-              event.stopPropagation();
-              onOpenOnlineRoom();
-            }}
-          >
-            ONLINE ROOM
-          </button>
         )}
       </div>
     </section>

@@ -10,7 +10,7 @@ export const INTRO_W = 216;
 export const INTRO_H = 384;
 
 export type IntroPhase = 'attract' | 'menu' | 'options';
-export type IntroMenuItemId = 'select' | 'options' | 'audio' | 'difficulty' | 'back';
+export type IntroMenuItemId = 'select' | 'online' | 'options' | 'audio' | 'difficulty' | 'back';
 
 export interface IntroMenuRow {
   readonly id: IntroMenuItemId;
@@ -25,6 +25,7 @@ export interface IntroRenderState {
   readonly selectedItemId: IntroMenuItemId;
   readonly muted: boolean;
   readonly difficulty: AiDifficulty;
+  readonly pendingInviteCode?: string | null;
 }
 
 /** Single source of truth for Screen 1's pixel-painted menu rows AND DOM hit-targets. */
@@ -35,8 +36,9 @@ export function getIntroMenuRows(
 ): readonly IntroMenuRow[] {
   if (phase === 'menu') {
     return [
-      { id: 'select', label: 'SELECT CHARACTER', ariaLabel: 'Select Character', y: 262 },
-      { id: 'options', label: 'OPTIONS', ariaLabel: 'Options', y: 278 },
+      { id: 'select', label: '1P VS CPU', ariaLabel: '1P vs CPU', y: 255 },
+      { id: 'online', label: 'ONLINE FIGHT', ariaLabel: 'Online Fight', y: 270 },
+      { id: 'options', label: 'OPTIONS', ariaLabel: 'Options', y: 285 },
     ];
   }
   return [
@@ -517,9 +519,21 @@ export function renderIntroScene(frame: Frame, state: IntroRenderState): void {
   }
 
   if (state.phase === 'attract') {
+    if (state.pendingInviteCode) {
+      drawPixelTextCentered(frame, `JOINING ROOM ${state.pendingInviteCode}`, INTRO_W / 2, 252, {
+        ...ACTIVE_MENU_STYLE,
+        cell: 1,
+      });
+    }
     const blinkOn = Math.floor(state.timeSec * 2.1) % 2 === 0;
     if (blinkOn) {
-      drawPixelTextCentered(frame, 'PRESS START', INTRO_W / 2, 268, INACTIVE_MENU_STYLE);
+      drawPixelTextCentered(
+        frame,
+        'PRESS START',
+        INTRO_W / 2,
+        state.pendingInviteCode ? 272 : 268,
+        INACTIVE_MENU_STYLE,
+      );
     }
     return;
   }

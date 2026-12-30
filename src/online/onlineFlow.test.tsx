@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { SfxId, SoundEngine } from '../audio/soundEngine';
 import { READY_LOCK_TICKS, ROUND_DURATION_TICKS } from '../engine/matchEngine';
+import { PREFERENCES_STORAGE_KEY } from '../storage/preferences';
 import { BoxingRoomCore, type RoomSocket } from '../../worker/boxingRoomCore';
 import {
   createWebSocketOnlineClient,
@@ -143,13 +144,22 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
 }
 
 describe('Online Room End-to-End Flow', () => {
+  const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+
   beforeEach(() => {
     window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
     vi.useFakeTimers();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createMockCanvasContext());
   });
 
   afterEach(() => {
+    window.history.replaceState(null, '', '/');
+    if (originalClipboardDescriptor) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboardDescriptor);
+    } else {
+      delete (navigator as unknown as Record<string, unknown>).clipboard;
+    }
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -164,9 +174,9 @@ describe('Online Room End-to-End Flow', () => {
 
     render(<App audioEngine={audioEngine} onlineClient={p1Client} />);
 
-    // Enter Online Room tracer-bullet screen
+    // Enter Online Lobby via Screen 1's 3-row pixel menu (ONLINE FIGHT)
     fireEvent.click(screen.getByRole('button', { name: /press start/i }));
-    fireEvent.click(screen.getByRole('button', { name: /online room/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
 
     // Host creates room ABCD
     await act(async () => {
@@ -235,7 +245,7 @@ describe('Online Room End-to-End Flow', () => {
 
     render(<App audioEngine={audioEngine} onlineClient={p1Client} />);
     fireEvent.click(screen.getByRole('button', { name: /press start/i }));
-    fireEvent.click(screen.getByRole('button', { name: /online room/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /create room/i }));
@@ -284,26 +294,189 @@ describe('Online Room End-to-End Flow', () => {
     });
   });
 
-  it('shows ROOM NOT FOUND when joining an uncreated room code and does not hijack arrow keys in the input', async () => {
+  it('shows ROOM NOT FOUND and ROOM FULL errors in the lobby and does not hijack arrow keys in inputs', async () => {
     const server = createInMemoryRoomServer();
-    const guestClient = server.makeClient();
+    const hostClient = server.makeClient();
+    const guest1 = server.makeClient();
+    const guest2 = server.makeClient();
 
-    render(<App onlineClient={guestClient} />);
+    render(<App onlineClient={guest2} />);
     fireEvent.click(screen.getByRole('button', { name: /press start/i }));
-    fireEvent.click(screen.getByRole('button', { name: /online room/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
 
-    const input = screen.getByLabelText(/room code/i);
+    const input = screen.getByLabelText(/join code/i);
     const arrowEvent = new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', cancelable: true });
     input.dispatchEvent(arrowEvent);
     expect(arrowEvent.defaultPrevented).toBe(false);
 
+    // Short / invalid 4-char code validation fails inline without calling server
+    fireEvent.change(input, { target: { value: 'AB' } });
+    fireEvent.click(screen.getByRole('button', { name: /^join$/i }));
+    expect(screen.getByTestId('online-room-error')).toHaveTextContent('ROOM NOT FOUND');
+
+    // Editing the input clears the error instead of resurrecting stale errors
     fireEvent.change(input, { target: { value: 'ZZZZ' } });
+    expect(screen.queryByTestId('online-room-error')).not.toBeInTheDocument();
+
+    // Non-existent room code -> ROOM NOT FOUND
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /join room/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^join$/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('online-room-error')).toHaveTextContent('ROOM NOT FOUND');
+
+    // Fill room ABCD with host + guest1, then guest2 tries to join -> ROOM FULL
+    await act(async () => {
+      await hostClient.createRoom();
+      await Promise.resolve();
+      await Promise.resolve();
+      await guest1.joinRoom('ABCD');
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    expect(screen.getByTestId('online-room-error')).toHaveTextContent('ROOM NOT FOUND');
+    fireEvent.change(input, { target: { value: 'ABCD' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^join$/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('online-room-error')).toHaveTextContent('ROOM FULL');
+
+    // Typing after a server error dismisses it cleanly
+    fireEvent.change(input, { target: { value: 'WXYZ' } });
+    expect(screen.queryByTestId('online-room-error')).not.toBeInTheDocument();
+
+    act(() => {
+      hostClient.disconnect();
+      guest1.disconnect();
+    });
+  });
+
+  it('shows connection error inline on server failure without leaving the lobby stuck', async () => {
+    const failingClient = createWebSocketOnlineClient({
+      baseOrigin: 'http://localhost:5173',
+      fetchFn: async () => {
+        throw new Error('network down');
+      },
+    });
+
+    render(<App onlineClient={failingClient} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('online-room-error')).toHaveTextContent(/unable to reach/i);
+    expect(screen.getByRole('button', { name: /create room/i })).not.toBeDisabled();
+  });
+
+  it('Screen 1 has 3-row menu (1P VS CPU, ONLINE FIGHT, OPTIONS), persists nickname, and copies ?room= invite link', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const server = createInMemoryRoomServer();
+    const client = server.makeClient();
+    const { unmount } = render(<App onlineClient={client} />);
+
+    // Unlock Screen 1 and check all 3 pure-pixel menu rows
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    const items = screen.getAllByRole('menuitem');
+    expect(items.map((el) => el.getAttribute('aria-label'))).toEqual([
+      '1P vs CPU',
+      'Online Fight',
+      'Options',
+    ]);
+
+    // Navigate via ArrowDown + Enter to ONLINE FIGHT
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'Enter' });
+
+    // Lobby shows Nickname, Quickmatch, Create Room, Join Code, Back
+    const nickInput = screen.getByLabelText(/nickname/i);
+    expect(screen.getByRole('button', { name: /quickmatch/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /create room/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/join code/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^back$/i })).toBeInTheDocument();
+
+    // Typing multi-word nicknames preserves trailing spaces during editing and trims on blur
+    fireEvent.change(nickInput, { target: { value: 'LITTLE ' } });
+    expect(nickInput).toHaveValue('LITTLE ');
+    fireEvent.change(nickInput, { target: { value: 'iron_mike!@#' } });
+    fireEvent.blur(nickInput);
+    expect(nickInput).toHaveValue('IRON_MIKE');
+    const saved = JSON.parse(window.localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}');
+    expect(saved.nickname).toBe('IRON_MIKE');
+
+    // Create Room and tap 1-tap COPY INVITE LINK
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('online-room-code')).toHaveTextContent('ABCD');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /copy invite link/i }));
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/?room=ABCD`);
+    expect(screen.getByRole('button', { name: /link copied!/i })).toBeInTheDocument();
+
+    // Cancel room & return to title, then reload to confirm nickname persists
+    fireEvent.click(screen.getByRole('button', { name: /cancel room/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^back$/i }));
+    expect(screen.getByRole('menuitem', { name: /online fight/i })).toBeInTheDocument();
+
+    unmount();
+    render(<App onlineClient={server.makeClient()} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+    expect(screen.getByLabelText(/nickname/i)).toHaveValue('IRON_MIKE');
+  });
+
+  it('deep-links ?room=ABCD through the PRESS START audio-unlock gate and joins automatically on tap', async () => {
+    const server = createInMemoryRoomServer();
+    const hostClient = server.makeClient();
+    const guestClient = server.makeClient();
+    const { engine: audioEngine } = createMockAudioEngine();
+
+    // Host allocates room ABCD first
+    await act(async () => {
+      await hostClient.createRoom();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Guest lands directly on /?room=ABCD
+    window.history.replaceState(null, '', '/?room=ABCD');
+    render(<App audioEngine={audioEngine} onlineClient={guestClient} />);
+
+    // Shows JOINING ROOM ABCD badge on the PRESS START gate before audio unlock
+    expect(screen.getByTestId('invite-gate-badge')).toHaveTextContent('JOINING ROOM ABCD');
+    expect(audioEngine.unlock).not.toHaveBeenCalled();
+
+    // Tapping PRESS START unlocks Web Audio, clears ?room=, and connects straight into room ABCD
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(audioEngine.unlock).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe('');
+    expect(screen.getByTestId('ring-canvas')).toBeInTheDocument();
+
+    act(() => {
+      hostClient.disconnect();
+      guestClient.disconnect();
+    });
   });
 });

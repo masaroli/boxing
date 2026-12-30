@@ -1,5 +1,6 @@
 import { pickContrastingOpponent, resolveMatchupSkins, ROSTER } from '../art/skins';
 import { AI_DIFFICULTIES, type AiDifficulty } from '../engine/aiController';
+import { sanitizeNickname } from '../online/protocol';
 
 export const PREFERENCES_STORAGE_KEY = 'boxing-v1-prefs';
 
@@ -8,6 +9,7 @@ export interface StoredPreferences {
   readonly difficulty: AiDifficulty;
   readonly playerSkinId: string;
   readonly cpuSkinId: string;
+  readonly nickname: string;
 }
 
 export const DEFAULT_PREFERENCES: StoredPreferences = {
@@ -15,6 +17,7 @@ export const DEFAULT_PREFERENCES: StoredPreferences = {
   difficulty: 'normal',
   playerSkinId: ROSTER[0].id,
   cpuSkinId: pickContrastingOpponent(ROSTER[0]).id,
+  nickname: '',
 };
 
 function getBrowserStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
@@ -50,12 +53,17 @@ export function loadPreferences(
       : DEFAULT_PREFERENCES.difficulty;
 
     const { playerSkin, cpuSkin } = resolveMatchupSkins(record.playerSkinId, record.cpuSkinId);
+    const nickname =
+      typeof record.nickname === 'string'
+        ? sanitizeNickname(record.nickname)
+        : DEFAULT_PREFERENCES.nickname;
 
     return {
       muted,
       difficulty,
       playerSkinId: playerSkin.id,
       cpuSkinId: cpuSkin.id,
+      nickname,
     };
   } catch {
     return DEFAULT_PREFERENCES;

@@ -70,12 +70,7 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
 
   // Subscribe to online room state and buffer discrete authoritative match events
   useEffect(() => {
-    const unsubscribeEvents = onlineClient.onEvents((events) => {
-      onMatchEventsRef.current?.(events);
-      pendingEventsRef.current.push(...events);
-    });
-
-    const unsubscribeState = onlineClient.subscribe((next) => {
+    const applyState = (next: OnlineSessionState) => {
       const prevPhase = sessionRef.current.phase;
       sessionRef.current = next;
       if (prevPhase !== 'playing' && next.phase === 'playing') {
@@ -97,7 +92,16 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
       } else {
         syncHud(EMPTY_HUD_SNAPSHOT);
       }
+    };
+
+    const unsubscribeEvents = onlineClient.onEvents((events) => {
+      onMatchEventsRef.current?.(events);
+      pendingEventsRef.current.push(...events);
     });
+
+    const unsubscribeState = onlineClient.subscribe(applyState);
+    // Sync immediately in case client state transitioned between initial render and effect mount
+    applyState(onlineClient.getState());
 
     return () => {
       unsubscribeState();
