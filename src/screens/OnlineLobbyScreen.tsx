@@ -82,6 +82,8 @@ export function OnlineLobbyScreen({
   }, [nickname]);
 
   const isSearching = sessionState.quickmatchStatus === 'searching';
+  const isQuickmatchMatched = sessionState.quickmatchStatus === 'matched';
+  const isQuickmatchActive = isSearching || isQuickmatchMatched;
   const isConnecting = sessionState.connectionStatus === 'connecting';
 
   useEffect(() => {
@@ -219,7 +221,7 @@ export function OnlineLobbyScreen({
           placeholder="P1 / P2"
           autoComplete="off"
           spellCheck={false}
-          disabled={isWaitingInRoom || isConnecting || isSearching}
+          disabled={isWaitingInRoom || isConnecting || isQuickmatchActive}
           className="online-text-input"
           onChange={(event) => handleNicknameChange(event.target.value)}
           onBlur={() => commitNickname(nicknameDraft)}
@@ -229,13 +231,17 @@ export function OnlineLobbyScreen({
         </p>
       </div>
 
-      {isSearching ? (
+      {isQuickmatchActive ? (
         <div className="online-card online-card--waiting" role="status">
           <p className="online-room-label">QUICKMATCH</p>
-          <p className="online-room-status">SEARCHING FOR RIVAL...</p>
-          <strong className="online-search-timer" data-testid="quickmatch-timer">
-            {formatClock(searchElapsedSec)}
-          </strong>
+          <p className="online-room-status">
+            {isQuickmatchMatched ? 'RIVAL FOUND — JOINING...' : 'SEARCHING FOR RIVAL...'}
+          </p>
+          {isSearching && (
+            <strong className="online-search-timer" data-testid="quickmatch-timer">
+              {formatClock(searchElapsedSec)}
+            </strong>
+          )}
           <button
             type="button"
             className="overlay-btn online-full-btn"

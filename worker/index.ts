@@ -1,5 +1,6 @@
 import {
   normalizeRoomCode,
+  parsePreferredSeat,
   serializeMessage,
 } from '../src/online/protocol';
 import { ROOM_NOT_FOUND_CLOSE_CODE } from './boxingRoomCore';
@@ -80,11 +81,10 @@ export default {
       if (!code) {
         return rejectWebSocketNotFound();
       }
-      const seatParam = url.searchParams.get('seat');
-      const targetPath =
-        seatParam === 'left' || seatParam === 'right'
-          ? `https://room/ws?seat=${seatParam}`
-          : 'https://room/ws';
+      const preferredSeat = parsePreferredSeat(url.searchParams.get('seat'));
+      const targetPath = preferredSeat
+        ? `https://room/ws?seat=${preferredSeat}`
+        : 'https://room/ws';
       const stub = env.BOXING_ROOM.get(env.BOXING_ROOM.idFromName(code));
       return stub.fetch(
         new Request(targetPath, {

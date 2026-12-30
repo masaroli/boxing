@@ -10,7 +10,7 @@ import {
   createWebSocketOnlineClient,
   type ClientWebSocketLike,
 } from './onlineClient';
-import { normalizeRoomCode, type MatchResult } from './protocol';
+import { normalizeRoomCode, parsePreferredSeat, type MatchResult } from './protocol';
 
 function createMockAudioEngine() {
   const sfxLog: SfxId[] = [];
@@ -103,7 +103,11 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
       createSocket: (url) => {
         const parsedUrl = new URL(url);
 
-        if (parsedUrl.pathname === '/ws/quickmatch') {
+        const createPairedSocket = (handlers: {
+          onOpen: (serverSocket: RoomSocket) => void;
+          onMessage: (serverSocket: RoomSocket, data: string) => void;
+          onDisconnect: (serverSocket: RoomSocket) => void;
+        }): ClientWebSocketLike => {
           const clientWs: ClientWebSocketLike = {
             readyState: 0,
             onopen: null,
@@ -111,12 +115,12 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
             onerror: null,
             onclose: null,
             send(data: string) {
-              queue.handleMessage(serverSocket, data);
+              handlers.onMessage(serverSocket, data);
             },
             close(closeCode = 1000, reason = '') {
               if (clientWs.readyState === 3) return;
               (clientWs as { readyState: number }).readyState = 3;
-              queue.disconnect(serverSocket);
+              handlers.onDisconnect(serverSocket);
               clientWs.onclose?.({ code: closeCode, reason });
             },
           };
@@ -130,61 +134,37 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
               (clientWs as { readyState: number }).readyState = 3;
               clientWs.onclose?.({ code: closeCode, reason });
             },
+            isOpen: () => clientWs.readyState === 1,
           };
 
           queueMicrotask(() => {
             if (clientWs.readyState === 3) return;
             (clientWs as { readyState: number }).readyState = 1;
             clientWs.onopen?.();
-            queue.enqueue(serverSocket);
+            handlers.onOpen(serverSocket);
           });
 
           return clientWs;
+        };
+
+        if (parsedUrl.pathname === '/ws/quickmatch') {
+          return createPairedSocket({
+            onOpen: (serverSocket) => queue.enqueue(serverSocket),
+            onMessage: (serverSocket, data) => queue.handleMessage(serverSocket, data),
+            onDisconnect: (serverSocket) => queue.disconnect(serverSocket),
+          });
         }
 
         const rawCode = parsedUrl.pathname.split('/').pop() ?? '';
         const code = normalizeRoomCode(rawCode) ?? rawCode;
-        const seatParam = parsedUrl.searchParams.get('seat');
-        const preferredSeat =
-          seatParam === 'left' || seatParam === 'right' ? seatParam : undefined;
+        const preferredSeat = parsePreferredSeat(parsedUrl.searchParams.get('seat'));
         const entry = getOrCreateEntry(code);
 
-        const clientWs: ClientWebSocketLike = {
-          readyState: 0,
-          onopen: null,
-          onmessage: null,
-          onerror: null,
-          onclose: null,
-          send(data: string) {
-            entry.core.handleMessage(serverSocket, data);
-          },
-          close(closeCode = 1000, reason = '') {
-            if (clientWs.readyState === 3) return;
-            (clientWs as { readyState: number }).readyState = 3;
-            entry.core.disconnect(serverSocket);
-            clientWs.onclose?.({ code: closeCode, reason });
-          },
-        };
-
-        const serverSocket: RoomSocket = {
-          send(payload: string) {
-            clientWs.onmessage?.({ data: payload });
-          },
-          close(closeCode = 1000, reason = '') {
-            if (clientWs.readyState === 3) return;
-            (clientWs as { readyState: number }).readyState = 3;
-            clientWs.onclose?.({ code: closeCode, reason });
-          },
-        };
-
-        queueMicrotask(() => {
-          if (clientWs.readyState === 3) return;
-          (clientWs as { readyState: number }).readyState = 1;
-          clientWs.onopen?.();
-          entry.core.connect(serverSocket, preferredSeat);
+        return createPairedSocket({
+          onOpen: (serverSocket) => entry.core.connect(serverSocket, preferredSeat),
+          onMessage: (serverSocket, data) => entry.core.handleMessage(serverSocket, data),
+          onDisconnect: (serverSocket) => entry.core.disconnect(serverSocket),
         });
-
-        return clientWs;
       },
     });
 

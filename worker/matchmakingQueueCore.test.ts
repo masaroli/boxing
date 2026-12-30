@@ -4,7 +4,7 @@ import {
   serializeMessage,
   type QueueServerMessage,
 } from '../src/online/protocol';
-import type { RoomSocket } from './boxingRoomCore';
+import type { RoomSocket } from './roomSocket';
 import { MatchmakingQueueCore } from './matchmakingQueueCore';
 
 class FakeQueueSocket implements RoomSocket {
@@ -151,5 +151,23 @@ describe('MatchmakingQueueCore', () => {
 
     expect(a.sent).toContainEqual(expect.objectContaining({ type: 'queue_error', code: 'MATCHMAKING_FAILED' }));
     expect(b.sent).toContainEqual(expect.objectContaining({ type: 'queue_error', code: 'MATCHMAKING_FAILED' }));
+  });
+
+  it('evicts dead sockets cleanly if initial send throws without leaving a zombie waiting entry', () => {
+    const queue = new MatchmakingQueueCore({ allocateRoom: async () => 'ABCD' });
+    const broken: RoomSocket = {
+      send() {
+        throw new Error('broken pipe');
+      },
+      close() {},
+    };
+    const healthy = new FakeQueueSocket();
+
+    queue.enqueue(broken);
+    expect(queue.getWaitingCount()).toBe(0);
+
+    queue.enqueue(healthy);
+    expect(queue.getWaitingCount()).toBe(1);
+    expect(healthy.sent).toEqual([{ type: 'queued', position: 1 }]);
   });
 });

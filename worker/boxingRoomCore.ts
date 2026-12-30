@@ -19,15 +19,13 @@ import {
   type RoomPhase,
   type ServerMessage,
 } from '../src/online/protocol';
+import type { RoomSocket } from './roomSocket';
+
+export type { RoomSocket } from './roomSocket';
 
 export const SNAPSHOT_INTERVAL_TICKS = 2; // 60 Hz sim -> 30 Hz snapshot broadcast
 export const ROOM_NOT_FOUND_CLOSE_CODE = 4004;
 export const ROOM_FULL_CLOSE_CODE = 4009;
-
-export interface RoomSocket {
-  send(payload: string): void;
-  close(code?: number, reason?: string): void;
-}
 
 export interface BoxingRoomCoreOptions {
   readonly startLoop: (onTick: () => void) => void;

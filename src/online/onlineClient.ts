@@ -18,7 +18,7 @@ import {
 } from './protocol';
 
 export type OnlineConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error' | 'closed';
-export type QuickmatchStatus = 'idle' | 'searching';
+export type QuickmatchStatus = 'idle' | 'searching' | 'matched';
 export type OnlineErrorCode = RoomErrorCode | QueueErrorCode | 'CONNECTION_FAILED';
 
 export interface OnlineSessionState {
@@ -184,8 +184,12 @@ export function createWebSocketOnlineClient(
     teardownRoomSocket();
   };
 
-  const connectToRoom = (roomCode: string, preferredSeat?: FighterSide) => {
-    teardownAllSockets(false);
+  const connectToRoom = (
+    roomCode: string,
+    preferredSeat?: FighterSide,
+    nextQuickmatchStatus: QuickmatchStatus = 'idle',
+  ) => {
+    teardownAllSockets(nextQuickmatchStatus === 'idle');
     seq = 0;
     lastSentInput = null;
     lastDispatchedTick = -1;
@@ -194,6 +198,7 @@ export function createWebSocketOnlineClient(
     updateState({
       ...INITIAL_ONLINE_SESSION_STATE,
       connectionStatus: 'connecting',
+      quickmatchStatus: nextQuickmatchStatus,
       roomCode,
     });
 
@@ -228,6 +233,7 @@ export function createWebSocketOnlineClient(
           updateState({
             roomCode: msg.roomCode,
             phase: msg.phase,
+            quickmatchStatus: msg.phase === 'waiting' ? state.quickmatchStatus : 'idle',
             connectedSeats: msg.connectedSeats,
             leftSkinId: msg.leftSkinId,
             rightSkinId: msg.rightSkinId,
@@ -245,6 +251,7 @@ export function createWebSocketOnlineClient(
           }
           updateState({
             phase: 'playing',
+            quickmatchStatus: 'idle',
             matchState: msg.state,
           });
           break;
@@ -258,6 +265,7 @@ export function createWebSocketOnlineClient(
           }
           updateState({
             phase: 'ended',
+            quickmatchStatus: 'idle',
             matchState: msg.state,
             matchResult: msg.result,
           });
@@ -267,6 +275,7 @@ export function createWebSocketOnlineClient(
         case 'error':
           updateState({
             connectionStatus: 'error',
+            quickmatchStatus: 'idle',
             errorCode: msg.code,
             errorMessage: msg.message,
           });
@@ -279,6 +288,7 @@ export function createWebSocketOnlineClient(
       if (state.connectionStatus !== 'error') {
         updateState({
           connectionStatus: 'error',
+          quickmatchStatus: 'idle',
           errorCode: 'CONNECTION_FAILED',
           errorMessage: 'Unable to reach game server.',
         });
@@ -289,7 +299,7 @@ export function createWebSocketOnlineClient(
       if (socket !== ws) return;
       socket = null;
       if (state.connectionStatus !== 'error') {
-        updateState({ connectionStatus: 'closed' });
+        updateState({ connectionStatus: 'closed', quickmatchStatus: 'idle' });
       }
     };
   };
@@ -341,7 +351,7 @@ export function createWebSocketOnlineClient(
 
           case 'matched':
             teardownQueueSocket(false);
-            connectToRoom(msg.roomCode, msg.seat);
+            connectToRoom(msg.roomCode, msg.seat, 'matched');
             break;
 
           case 'queue_error':
@@ -383,7 +393,7 @@ export function createWebSocketOnlineClient(
 
     cancelQuickmatch(): void {
       connectionGeneration += 1;
-      teardownQueueSocket(true);
+      teardownAllSockets(true);
       updateState(INITIAL_ONLINE_SESSION_STATE);
     },
 

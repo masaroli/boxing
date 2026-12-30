@@ -216,4 +216,19 @@ describe('BoxingRoomCore', () => {
     ]);
     expect(room.init('D4F6')).toBe(true);
   });
+
+  it('preserves Quickmatch preferredSeat even when right arrives before left', () => {
+    const { room, isLoopRunning } = createRoomWithClock();
+    room.init('P2R8');
+    const p2 = new FakeSocket();
+    const p1 = new FakeSocket();
+
+    expect(room.connect(p2, 'right')).toBe('right');
+    expect(p2.sent[0]).toMatchObject({ type: 'welcome', seat: 'right', phase: 'waiting' });
+    expect(isLoopRunning()).toBe(false);
+
+    expect(room.connect(p1, 'left')).toBe('left');
+    expect(p1.sent[0]).toMatchObject({ type: 'welcome', seat: 'left' });
+    expect(isLoopRunning()).toBe(true);
+  });
 });

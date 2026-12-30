@@ -3,7 +3,7 @@ import {
   serializeMessage,
   type QueueServerMessage,
 } from '../src/online/protocol';
-import type { RoomSocket } from './boxingRoomCore';
+import type { RoomSocket } from './roomSocket';
 
 export interface MatchmakingQueueCoreOptions {
   readonly allocateRoom: () => Promise<string | null>;
@@ -39,10 +39,15 @@ export class MatchmakingQueueCore {
     if (this.entriesBySocket.has(socket)) {
       return;
     }
+    if (socket.isOpen && !socket.isOpen()) {
+      return;
+    }
     const entry: QueueEntry = { socket, cancelled: false };
     this.entriesBySocket.set(socket, entry);
     this.waiting.push(entry);
-    this.safeSend(entry, { type: 'queued', position: this.waiting.length });
+    if (!this.safeSend(entry, { type: 'queued', position: this.waiting.length })) {
+      return;
+    }
     void this.drainPairs();
   }
 
@@ -75,6 +80,15 @@ export class MatchmakingQueueCore {
     }
   }
 
+  private isEntryAlive(entry: QueueEntry): boolean {
+    if (entry.cancelled) return false;
+    if (entry.socket.isOpen && !entry.socket.isOpen()) {
+      this.removeSocket(entry.socket, false);
+      return false;
+    }
+    return true;
+  }
+
   private async drainPairs(): Promise<void> {
     if (this.draining) return;
     this.draining = true;
@@ -84,9 +98,9 @@ export class MatchmakingQueueCore {
         const first = this.waiting.shift()!;
         const second = this.waiting.shift()!;
 
-        if (first.cancelled || second.cancelled) {
-          this.requeueIfAlive(first);
+        if (!this.isEntryAlive(first) || !this.isEntryAlive(second)) {
           this.requeueIfAlive(second);
+          this.requeueIfAlive(first);
           continue;
         }
 
@@ -97,8 +111,8 @@ export class MatchmakingQueueCore {
           roomCode = null;
         }
 
-        // Re-check liveness after async allocation so a dropped partner never creates a ghost room
-        if (first.cancelled || second.cancelled) {
+        // Re-check liveness for BOTH entries after async allocation before notifying either player
+        if (!this.isEntryAlive(first) || !this.isEntryAlive(second)) {
           this.requeueIfAlive(second);
           this.requeueIfAlive(first);
           continue;
@@ -116,8 +130,6 @@ export class MatchmakingQueueCore {
           seat: 'left',
         });
         if (!sentFirst) {
-          first.cancelled = true;
-          this.entriesBySocket.delete(first.socket);
           this.requeueIfAlive(second);
           continue;
         }
@@ -128,9 +140,6 @@ export class MatchmakingQueueCore {
           seat: 'right',
         });
         if (!sentSecond) {
-          second.cancelled = true;
-          this.entriesBySocket.delete(second.socket);
-          // First was already notified of roomCode; close cleanly rather than leaving dangling
           this.entriesBySocket.delete(first.socket);
           this.safeClose(first.socket, NORMAL_CLOSE_CODE, 'matched');
           continue;
@@ -143,14 +152,11 @@ export class MatchmakingQueueCore {
       }
     } finally {
       this.draining = false;
-      if (this.waiting.length >= 2) {
-        void this.drainPairs();
-      }
     }
   }
 
   private requeueIfAlive(entry: QueueEntry): void {
-    if (entry.cancelled) return;
+    if (!this.isEntryAlive(entry)) return;
     if (!this.waiting.includes(entry)) {
       this.waiting.unshift(entry);
     }
@@ -158,14 +164,13 @@ export class MatchmakingQueueCore {
   }
 
   private failEntry(entry: QueueEntry): void {
-    if (entry.cancelled) return;
+    if (!this.isEntryAlive(entry)) return;
     this.safeSend(entry, {
       type: 'queue_error',
       code: 'MATCHMAKING_FAILED',
       message: 'Unable to find a match right now.',
     });
-    entry.cancelled = true;
-    this.entriesBySocket.delete(entry.socket);
+    this.removeSocket(entry.socket, false);
     this.safeClose(entry.socket, NORMAL_CLOSE_CODE, 'matchmaking_failed');
   }
 
@@ -175,8 +180,7 @@ export class MatchmakingQueueCore {
       entry.socket.send(serializeMessage(message));
       return true;
     } catch {
-      entry.cancelled = true;
-      this.entriesBySocket.delete(entry.socket);
+      this.removeSocket(entry.socket, false);
       return false;
     }
   }

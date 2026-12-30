@@ -1,6 +1,6 @@
-import type { RoomSocket } from './boxingRoomCore';
 import { MatchmakingQueueCore } from './matchmakingQueueCore';
 import { allocateBoxingRoom } from './roomAllocation';
+import { upgradeWebSocket } from './socketAdapter';
 
 export interface MatchmakingQueueEnv {
   readonly BOXING_ROOM: DurableObjectNamespace;
@@ -22,37 +22,16 @@ export class MatchmakingQueue implements DurableObject {
     const url = new URL(request.url);
 
     if (url.pathname === '/ws') {
-      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
-        return new Response('Expected WebSocket upgrade.', { status: 426 });
-      }
-
-      const pair = new WebSocketPair();
-      const client = pair[0];
-      const server = pair[1];
-      server.accept();
-
-      const adapter: RoomSocket = {
-        send: (payload: string) => server.send(payload),
-        close: (code?: number, reason?: string) => server.close(code, reason),
-      };
-
-      server.addEventListener('message', (event: MessageEvent) => {
-        if (typeof event.data === 'string') {
-          this.core.handleMessage(adapter, event.data);
-        }
-      });
-
-      const handleClose = () => {
-        this.core.disconnect(adapter);
-      };
-      server.addEventListener('close', handleClose);
-      server.addEventListener('error', handleClose);
-
-      this.core.enqueue(adapter);
-
-      return new Response(null, {
-        status: 101,
-        webSocket: client,
+      return upgradeWebSocket(request, {
+        onConnect: (socket) => {
+          this.core.enqueue(socket);
+        },
+        onMessage: (socket, data) => {
+          this.core.handleMessage(socket, data);
+        },
+        onDisconnect: (socket) => {
+          this.core.disconnect(socket);
+        },
       });
     }
 

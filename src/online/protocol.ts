@@ -193,6 +193,10 @@ function isFighterSide(value: unknown): value is FighterSide {
   return value === 'left' || value === 'right';
 }
 
+export function parsePreferredSeat(value: string | null): FighterSide | undefined {
+  return isFighterSide(value) ? value : undefined;
+}
+
 function isRoomPhase(value: unknown): value is RoomPhase {
   return value === 'waiting' || value === 'playing' || value === 'ended';
 }
@@ -247,14 +251,22 @@ function isMatchResultLike(value: unknown): value is MatchResult {
   );
 }
 
-export function parseClientMessage(raw: string): ClientMessage | null {
+function parseVersionedEnvelope(raw: string): Record<string, unknown> | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return null;
   }
-  if (!isRecord(parsed) || !isValidVersion(parsed.v)) return null;
+  if (!isRecord(parsed) || !isValidVersion(parsed.v)) {
+    return null;
+  }
+  return parsed;
+}
+
+export function parseClientMessage(raw: string): ClientMessage | null {
+  const parsed = parseVersionedEnvelope(raw);
+  if (!parsed) return null;
 
   if (parsed.type === 'input') {
     if (!isNonNegativeInt(parsed.seq) || !isRecord(parsed.input)) {
@@ -275,13 +287,8 @@ export function parseClientMessage(raw: string): ClientMessage | null {
 }
 
 export function parseServerMessage(raw: string): ServerMessage | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!isRecord(parsed) || !isValidVersion(parsed.v) || typeof parsed.type !== 'string') {
+  const parsed = parseVersionedEnvelope(raw);
+  if (!parsed || typeof parsed.type !== 'string') {
     return null;
   }
 
@@ -375,13 +382,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
 }
 
 export function parseQueueClientMessage(raw: string): QueueClientMessage | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!isRecord(parsed) || !isValidVersion(parsed.v)) return null;
+  const parsed = parseVersionedEnvelope(raw);
+  if (!parsed) return null;
   if (parsed.type === 'queue_cancel') {
     return { type: 'queue_cancel' };
   }
@@ -389,13 +391,8 @@ export function parseQueueClientMessage(raw: string): QueueClientMessage | null 
 }
 
 export function parseQueueServerMessage(raw: string): QueueServerMessage | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!isRecord(parsed) || !isValidVersion(parsed.v) || typeof parsed.type !== 'string') {
+  const parsed = parseVersionedEnvelope(raw);
+  if (!parsed || typeof parsed.type !== 'string') {
     return null;
   }
 

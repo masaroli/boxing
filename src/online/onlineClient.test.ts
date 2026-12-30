@@ -273,9 +273,31 @@ describe('createWebSocketOnlineClient', () => {
     expect(sockets).toHaveLength(3);
     expect(sockets[2].url).toBe('ws://localhost:5173/ws/rooms/K9M2?seat=right');
     expect(client.getState()).toMatchObject({
-      quickmatchStatus: 'idle',
+      quickmatchStatus: 'matched',
       roomCode: 'K9M2',
       connectionStatus: 'connecting',
     });
+
+    // Stays in matched handoff while waiting for rival, then clears once playing
+    sockets[2].emitOpen();
+    sockets[2].emitServer({
+      type: 'welcome',
+      roomCode: 'K9M2',
+      seat: 'right',
+      phase: 'waiting',
+      leftSkinId: '01',
+      rightSkinId: '02',
+    });
+    expect(client.getState().quickmatchStatus).toBe('matched');
+
+    sockets[2].emitServer({
+      type: 'room_state',
+      roomCode: 'K9M2',
+      phase: 'playing',
+      connectedSeats: ['left', 'right'],
+      leftSkinId: '01',
+      rightSkinId: '02',
+    });
+    expect(client.getState().quickmatchStatus).toBe('idle');
   });
 });
