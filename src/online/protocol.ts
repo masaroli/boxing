@@ -18,8 +18,9 @@ export const MAX_NICKNAME_LENGTH = 12;
 export const SELECT_COUNTDOWN_SECONDS = 20;
 
 export const ROSTER_SKIN_IDS = ['01', '02', '03', '04', '05', '06'] as const;
-export const DEFAULT_ONLINE_LEFT_SKIN_ID = ROSTER_SKIN_IDS[0];
-export const DEFAULT_ONLINE_RIGHT_SKIN_ID = ROSTER_SKIN_IDS[4];
+export type SkinId = (typeof ROSTER_SKIN_IDS)[number];
+export const DEFAULT_ONLINE_LEFT_SKIN_ID: SkinId = ROSTER_SKIN_IDS[0];
+export const DEFAULT_ONLINE_RIGHT_SKIN_ID: SkinId = ROSTER_SKIN_IDS[4];
 
 const CONTRASTING_SKIN_MAP: Readonly<Record<string, string>> = {
   '01': '05',
@@ -159,13 +160,13 @@ export type ServerMessage =
       readonly message: string;
     };
 
-export function isValidSkinId(value: unknown): value is string {
+export function isValidSkinId(value: unknown): value is SkinId {
   return typeof value === 'string' && (ROSTER_SKIN_IDS as readonly string[]).includes(value);
 }
 
-export function pickContrastingSkinId(takenSkinId: string): string {
+export function pickContrastingSkinId(takenSkinId: string): SkinId {
   const mapped = CONTRASTING_SKIN_MAP[takenSkinId];
-  if (mapped && mapped !== takenSkinId) {
+  if (mapped && mapped !== takenSkinId && isValidSkinId(mapped)) {
     return mapped;
   }
   return ROSTER_SKIN_IDS.find((id) => id !== takenSkinId) ?? DEFAULT_ONLINE_LEFT_SKIN_ID;

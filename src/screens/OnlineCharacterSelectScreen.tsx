@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ROSTER, type BoxerCosmetic } from '../art/skins';
 import type { SfxId } from '../audio/soundEngine';
 import { BoxerAvatarCanvas, SoundIconCanvas, VsPixelCanvas } from '../components/PixelCanvases';
 import type { OnlineSessionState } from '../online/onlineClient';
-import { resolveDisplayNickname, SELECT_COUNTDOWN_SECONDS } from '../online/protocol';
+import { resolveDisplayNickname } from '../online/protocol';
 
 export interface OnlineCharacterSelectScreenProps {
   readonly sessionState: OnlineSessionState;
@@ -42,39 +42,74 @@ export function OnlineCharacterSelectScreen({
   const myState = sessionState.seats[mySeat];
   const rivalState = sessionState.seats[rivalSeat];
 
-  const isMyLocked = myState.lockedSkinId !== null;
-  const rivalLockedId = rivalState.lockedSkinId;
+  const isDisconnected =
+    !sessionState.opponentLeft &&
+    (sessionState.connectionStatus === 'closed' || sessionState.connectionStatus === 'error');
   const opponentLeft = sessionState.opponentLeft;
-  const interactionDisabled = isMyLocked || opponentLeft;
+  const rivalLockedId = rivalState.lockedSkinId;
 
   const [localCursorId, setLocalCursorId] = useState<string>(myState.cursorSkinId);
+  const [pendingLockId, setPendingLockId] = useState<string | null>(null);
+  const pendingCursorIdRef = useRef<string | null>(null);
 
-  // Sync local cursor whenever the server updates our seat (e.g. initial contrasting slot or cursor nudge)
+  // Clear pending lock if rival claimed that skin first or if server confirmed our lock
   useEffect(() => {
-    setLocalCursorId(myState.cursorSkinId);
-  }, [myState.cursorSkinId]);
+    if (myState.lockedSkinId !== null || (pendingLockId !== null && pendingLockId === rivalLockedId)) {
+      setPendingLockId(null);
+    }
+  }, [myState.lockedSkinId, pendingLockId, rivalLockedId]);
+
+  // Sync local cursor from server without letting stale RTT echoes clobber rapid local moves
+  useEffect(() => {
+    const pending = pendingCursorIdRef.current;
+    if (pending === null) {
+      setLocalCursorId(myState.cursorSkinId);
+      return;
+    }
+    if (myState.cursorSkinId === pending) {
+      pendingCursorIdRef.current = null;
+      return;
+    }
+    // Server nudged us off a rival-locked fighter: accept server's contrasting cursor immediately
+    if (pending === rivalLockedId) {
+      pendingCursorIdRef.current = null;
+      setLocalCursorId(myState.cursorSkinId);
+    }
+  }, [myState.cursorSkinId, rivalLockedId]);
+
+  const isMyLocked = myState.lockedSkinId !== null || pendingLockId !== null;
+  const interactionDisabled = isMyLocked || opponentLeft || isDisconnected;
 
   const activeMySkinId =
     myState.lockedSkinId ??
+    pendingLockId ??
     (localCursorId === rivalLockedId ? myState.cursorSkinId : localCursorId);
   const activeMyIndex = findRosterIndex(activeMySkinId);
 
   const leftSkin = findSkin(
-    mySeat === 'left' ? activeMySkinId : (sessionState.seats.left.lockedSkinId ?? sessionState.seats.left.cursorSkinId),
+    mySeat === 'left'
+      ? activeMySkinId
+      : (sessionState.seats.left.lockedSkinId ?? sessionState.seats.left.cursorSkinId),
   );
   const rightSkin = findSkin(
-    mySeat === 'right' ? activeMySkinId : (sessionState.seats.right.lockedSkinId ?? sessionState.seats.right.cursorSkinId),
+    mySeat === 'right'
+      ? activeMySkinId
+      : (sessionState.seats.right.lockedSkinId ?? sessionState.seats.right.cursorSkinId),
   );
 
   const leftPlayerName = resolveDisplayNickname(sessionState.seats.left.nickname, 'left');
   const rightPlayerName = resolveDisplayNickname(sessionState.seats.right.nickname, 'right');
-  const leftLocked = sessionState.seats.left.lockedSkinId !== null;
-  const rightLocked = sessionState.seats.right.lockedSkinId !== null;
-  const secondsRemaining = sessionState.selectSecondsRemaining ?? SELECT_COUNTDOWN_SECONDS;
+  const leftLocked =
+    sessionState.seats.left.lockedSkinId !== null || (mySeat === 'left' && pendingLockId !== null);
+  const rightLocked =
+    sessionState.seats.right.lockedSkinId !== null ||
+    (mySeat === 'right' && pendingLockId !== null);
+  const secondsRemaining = opponentLeft ? null : sessionState.selectSecondsRemaining;
 
   const moveCursorTo = (skinId: string) => {
     if (interactionDisabled || skinId === rivalLockedId || skinId === activeMySkinId) return;
     onPlaySfx?.('menu-move');
+    pendingCursorIdRef.current = skinId;
     setLocalCursorId(skinId);
     onSelectCursor(skinId);
   };
@@ -82,7 +117,9 @@ export function OnlineCharacterSelectScreen({
   const lockSkin = (skinId: string) => {
     if (interactionDisabled || skinId === rivalLockedId) return;
     onPlaySfx?.('menu-confirm');
+    pendingCursorIdRef.current = skinId;
     setLocalCursorId(skinId);
+    setPendingLockId(skinId);
     onLockFighter(skinId);
   };
 
@@ -95,23 +132,42 @@ export function OnlineCharacterSelectScreen({
     lockSkin(skinId);
   };
 
+  const keyStateRef = useRef({
+    interactionDisabled,
+    activeMyIndex,
+    activeMySkinId,
+    rivalLockedId,
+    moveCursorTo,
+    lockSkin,
+  });
+  keyStateRef.current = {
+    interactionDisabled,
+    activeMyIndex,
+    activeMySkinId,
+    rivalLockedId,
+    moveCursorTo,
+    lockSkin,
+  };
+
   useEffect(() => {
     const stepCursor = (delta: number) => {
-      if (interactionDisabled) return;
+      const { interactionDisabled: disabled, activeMyIndex: idx, rivalLockedId: blocked } =
+        keyStateRef.current;
+      if (disabled) return;
       const count = ROSTER.length;
-      let nextIdx = (activeMyIndex + delta + count) % count;
-      if (ROSTER[nextIdx]?.id === rivalLockedId) {
+      let nextIdx = (idx + delta + count) % count;
+      if (ROSTER[nextIdx]?.id === blocked) {
         nextIdx =
           Math.abs(delta) === 3 ? (nextIdx + 1) % count : (nextIdx + delta + count) % count;
       }
       const nextSkin = ROSTER[nextIdx];
-      if (nextSkin && nextSkin.id !== rivalLockedId) {
-        moveCursorTo(nextSkin.id);
+      if (nextSkin && nextSkin.id !== blocked) {
+        keyStateRef.current.moveCursorTo(nextSkin.id);
       }
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (opponentLeft) return;
+      if (keyStateRef.current.interactionDisabled) return;
       const cols = 3;
 
       if (event.key === 'ArrowRight' || event.code === 'KeyD') {
@@ -131,13 +187,13 @@ export function OnlineCharacterSelectScreen({
           return;
         }
         event.preventDefault();
-        lockSkin(activeMySkinId);
+        keyStateRef.current.lockSkin(keyStateRef.current.activeMySkinId);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, []);
 
   return (
     <section className="select-screen select-screen--online" aria-label="Online Character Select">
@@ -176,13 +232,15 @@ export function OnlineCharacterSelectScreen({
 
         <div className="hero-vs hero-vs--online">
           <VsPixelCanvas className="hero-vs-canvas" />
-          <div
-            className={`select-countdown${secondsRemaining <= 5 ? ' select-countdown--urgent' : ''}`}
-            data-testid="select-countdown"
-            aria-label={`${secondsRemaining} seconds remaining`}
-          >
-            {secondsRemaining}
-          </div>
+          {secondsRemaining !== null && (
+            <div
+              className={`select-countdown${secondsRemaining <= 5 ? ' select-countdown--urgent' : ''}`}
+              data-testid="select-countdown"
+              aria-label={`${secondsRemaining} seconds remaining`}
+            >
+              {secondsRemaining}
+            </div>
+          )}
         </div>
 
         <div
@@ -218,14 +276,19 @@ export function OnlineCharacterSelectScreen({
 
         <div className="roster-grid" role="listbox" aria-label="Select your fighter">
           {ROSTER.map((fighter) => {
+            const leftTileLocked =
+              sessionState.seats.left.lockedSkinId === fighter.id ||
+              (mySeat === 'left' && pendingLockId === fighter.id);
+            const rightTileLocked =
+              sessionState.seats.right.lockedSkinId === fighter.id ||
+              (mySeat === 'right' && pendingLockId === fighter.id);
             const isLeftHere =
               (mySeat === 'left' ? activeMySkinId : sessionState.seats.left.cursorSkinId) ===
-                fighter.id || sessionState.seats.left.lockedSkinId === fighter.id;
+                fighter.id || leftTileLocked;
             const isRightHere =
               (mySeat === 'right' ? activeMySkinId : sessionState.seats.right.cursorSkinId) ===
-                fighter.id || sessionState.seats.right.lockedSkinId === fighter.id;
+                fighter.id || rightTileLocked;
             const isMyCursor = fighter.id === activeMySkinId && !isMyLocked;
-            const isMyLockedTile = myState.lockedSkinId === fighter.id;
             const isTakenByRival = rivalLockedId === fighter.id;
             const shouldBobInside = isLeftHere || isRightHere;
 
@@ -237,15 +300,14 @@ export function OnlineCharacterSelectScreen({
                 data-keyboard-delegated="true"
                 aria-selected={fighter.id === activeMySkinId}
                 aria-disabled={isTakenByRival || undefined}
-                disabled={isTakenByRival || opponentLeft}
+                disabled={isTakenByRival || opponentLeft || isDisconnected}
                 className={[
                   'avatar-tile',
-                  sessionState.seats.left.lockedSkinId === fighter.id ? 'avatar-tile--p1' : '',
-                  sessionState.seats.right.lockedSkinId === fighter.id ? 'avatar-tile--cpu' : '',
+                  leftTileLocked ? 'avatar-tile--p1' : '',
+                  rightTileLocked ? 'avatar-tile--cpu' : '',
                   isTakenByRival ? 'avatar-tile--taken' : '',
                   isMyCursor && mySeat === 'left' ? 'avatar-tile--cursor-p1' : '',
                   isMyCursor && mySeat === 'right' ? 'avatar-tile--cursor-cpu' : '',
-                  isMyLockedTile ? (mySeat === 'left' ? 'avatar-tile--p1' : 'avatar-tile--cpu') : '',
                 ]
                   .filter(Boolean)
                   .join(' ')}
@@ -298,7 +360,7 @@ export function OnlineCharacterSelectScreen({
         {isMyLocked ? 'WAITING FOR RIVAL...' : 'LOCK FIGHTER →'}
       </button>
 
-      {opponentLeft && (
+      {opponentLeft ? (
         <div className="ring-overlay online-select-overlay" role="status">
           <strong>OPPONENT LEFT</strong>
           <p className="overlay-score">Your rival disconnected from the lobby.</p>
@@ -315,6 +377,27 @@ export function OnlineCharacterSelectScreen({
             </button>
           </div>
         </div>
+      ) : (
+        isDisconnected && (
+          <div className="ring-overlay online-select-overlay" role="alert">
+            <strong>DISCONNECTED</strong>
+            <p className="overlay-score">
+              {sessionState.errorMessage ?? 'Connection to server lost.'}
+            </p>
+            <div className="overlay-actions">
+              <button
+                type="button"
+                className="overlay-btn overlay-btn--primary"
+                onClick={onBackToLobby}
+              >
+                ONLINE LOBBY
+              </button>
+              <button type="button" className="overlay-btn" onClick={onMainScreen}>
+                MAIN SCREEN
+              </button>
+            </div>
+          </div>
+        )
       )}
     </section>
   );

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ROSTER } from '../art/skins';
 import { createMatch } from '../engine/matchEngine';
 import {
   buildInviteUrl,
@@ -94,6 +95,7 @@ describe('online protocol', () => {
         expect(parseClientMessage(serializeMessage(msg))).toEqual(msg);
       }
       expect(SELECT_COUNTDOWN_SECONDS).toBe(20);
+      expect(ROSTER_SKIN_IDS).toEqual(ROSTER.map((skin) => skin.id));
       for (const id of ROSTER_SKIN_IDS) {
         expect(isValidSkinId(id)).toBe(true);
         const contrast = pickContrastingSkinId(id);

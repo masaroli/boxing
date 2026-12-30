@@ -264,6 +264,9 @@ describe('Online Room End-to-End Flow', () => {
 
     expect(screen.getByTestId('ring-canvas')).toBeInTheDocument();
     expect(screen.getByText(/ready — fight!/i)).toBeInTheDocument();
+    // Blank nicknames default cleanly to P1 / P2 above scores on the Online Ring HUD
+    expect(screen.getByTestId('hud-name-left')).toHaveTextContent('P1');
+    expect(screen.getByTestId('hud-name-right')).toHaveTextContent('P2');
 
     // Third player attempting to join gets ROOM_FULL without disrupting active players
     await act(async () => {
@@ -606,6 +609,9 @@ describe('Online Room End-to-End Flow', () => {
     });
     expect(screen.getByTestId('ring-canvas')).toBeInTheDocument();
     expect(screen.getByText(/ready — fight!/i)).toBeInTheDocument();
+    // Blank nicknames default cleanly to P1 / P2 above scores on the Online Ring HUD
+    expect(screen.getByTestId('hud-name-left')).toHaveTextContent('P1');
+    expect(screen.getByTestId('hud-name-right')).toHaveTextContent('P2');
 
     act(() => {
       p1Client.disconnect();
@@ -695,8 +701,9 @@ describe('Online Room End-to-End Flow', () => {
     });
 
     expect(screen.getByText('OPPONENT LEFT')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /online lobby/i }));
-    expect(screen.getByRole('button', { name: /create room/i })).toBeInTheDocument();
+    expect(screen.queryByTestId('select-countdown')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
+    expect(screen.getByRole('menuitem', { name: /online fight/i })).toBeInTheDocument();
   });
 
   it('uses mobile two-tap selection (1st tap highlights with SELECT pill, 2nd tap locks) in online Character Select', async () => {

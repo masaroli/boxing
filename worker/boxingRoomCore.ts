@@ -36,8 +36,8 @@ export const ROOM_FULL_CLOSE_CODE = 4009;
 export interface BoxingRoomCoreOptions {
   readonly startLoop: (onTick: () => void) => void;
   readonly stopLoop: () => void;
-  readonly startSelectTimer?: (onSecond: () => void) => void;
-  readonly stopSelectTimer?: () => void;
+  readonly startSelectTimer: (onSecond: () => void) => void;
+  readonly stopSelectTimer: () => void;
   readonly onMatchResult?: (result: MatchResult) => void;
   readonly seed?: number;
 }
@@ -61,6 +61,7 @@ export class BoxingRoomCore {
   private phase: RoomPhase = 'waiting';
   private leftSkinId: string = DEFAULT_ONLINE_LEFT_SKIN_ID;
   private rightSkinId: string = DEFAULT_ONLINE_RIGHT_SKIN_ID;
+  private seatNicknames: Record<FighterSide, string> = { left: '', right: '' };
   private seats: Record<FighterSide, SeatSlot | null> = { left: null, right: null };
   private selectSecondsRemaining: number | null = null;
   private selectTimerActive = false;
@@ -74,15 +75,16 @@ export class BoxingRoomCore {
     this.options = options;
   }
 
-  init(roomCode: string, skins?: { leftSkinId?: string; rightSkinId?: string }): boolean {
+  init(roomCode: string): boolean {
     if (this.created) {
       return false;
     }
     this.created = true;
     this.roomCode = roomCode;
     this.phase = 'waiting';
-    this.leftSkinId = skins?.leftSkinId ?? DEFAULT_ONLINE_LEFT_SKIN_ID;
-    this.rightSkinId = skins?.rightSkinId ?? DEFAULT_ONLINE_RIGHT_SKIN_ID;
+    this.leftSkinId = DEFAULT_ONLINE_LEFT_SKIN_ID;
+    this.rightSkinId = DEFAULT_ONLINE_RIGHT_SKIN_ID;
+    this.seatNicknames = { left: '', right: '' };
     this.seats = { left: null, right: null };
     this.selectSecondsRemaining = null;
     this.opponentLeft = false;
@@ -155,6 +157,7 @@ export class BoxingRoomCore {
         const cleaned = sanitizeNickname(parsed.nickname);
         if (slot.nickname !== cleaned) {
           slot.nickname = cleaned;
+          this.seatNicknames[seat] = cleaned;
           this.broadcastRoomState();
         }
         break;
@@ -236,6 +239,7 @@ export class BoxingRoomCore {
     this.created = false;
     this.roomCode = '';
     this.phase = 'waiting';
+    this.seatNicknames = { left: '', right: '' };
     this.selectSecondsRemaining = null;
     this.opponentLeft = false;
     this.matchState = null;
@@ -291,13 +295,13 @@ export class BoxingRoomCore {
   private startSelectCountdown(): void {
     if (this.selectTimerActive) return;
     this.selectTimerActive = true;
-    this.options.startSelectTimer?.(() => this.tickSelectCountdown());
+    this.options.startSelectTimer(() => this.tickSelectCountdown());
   }
 
   private stopSelectCountdown(): void {
     if (!this.selectTimerActive) return;
     this.selectTimerActive = false;
-    this.options.stopSelectTimer?.();
+    this.options.stopSelectTimer();
   }
 
   private tickSelectCountdown(): void {
@@ -409,8 +413,8 @@ export class BoxingRoomCore {
         roomCode: this.roomCode,
         leftSkinId: this.leftSkinId,
         rightSkinId: this.rightSkinId,
-        leftNickname: resolveDisplayNickname(this.seats.left?.nickname ?? '', 'left'),
-        rightNickname: resolveDisplayNickname(this.seats.right?.nickname ?? '', 'right'),
+        leftNickname: resolveDisplayNickname(this.seatNicknames.left, 'left'),
+        rightNickname: resolveDisplayNickname(this.seatNicknames.right, 'right'),
         leftScore: this.matchState.left.score,
         rightScore: this.matchState.right.score,
         outcome: this.matchState.outcome,
@@ -483,9 +487,9 @@ export class BoxingRoomCore {
       if (!slot) {
         return {
           connected: false,
-          nickname: '',
+          nickname: this.seatNicknames[side],
           cursorSkinId:
-            side === 'left' ? DEFAULT_ONLINE_LEFT_SKIN_ID : DEFAULT_ONLINE_RIGHT_SKIN_ID,
+            side === 'left' ? this.leftSkinId : this.rightSkinId,
           lockedSkinId: null,
         };
       }

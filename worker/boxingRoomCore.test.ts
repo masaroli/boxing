@@ -241,6 +241,30 @@ describe('BoxingRoomCore', () => {
     });
   });
 
+  it('preserves player nicknames in room_state and MatchResult even if a rival disconnects mid-bout', () => {
+    const onMatchResult = vi.fn();
+    const { room, advanceTicks } = createRoomWithClock(onMatchResult);
+    room.init('KEEP');
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2);
+    room.handleMessage(p1, serializeMessage({ type: 'set_nickname', nickname: 'MARTIN' }));
+    room.handleMessage(p2, serializeMessage({ type: 'set_nickname', nickname: 'TYSON' }));
+    lockBothFighters(room, p1, p2, '01', '05');
+
+    // Rival disconnects mid-match -> HUD seat snapshot and terminal MatchResult retain TYSON
+    room.disconnect(p2);
+    expect(latestRoomState(p1).seats.right.nickname).toBe('TYSON');
+
+    advanceTicks(READY_LOCK_TICKS + ROUND_DURATION_TICKS);
+    expect(onMatchResult).toHaveBeenCalledTimes(1);
+    expect(onMatchResult.mock.calls[0][0]).toMatchObject({
+      leftNickname: 'MARTIN',
+      rightNickname: 'TYSON',
+    });
+  });
+
   it('steps at 60 Hz, runs 90-tick READY lock with bell event, and broadcasts 30 Hz snapshots', () => {
     const { room, advanceTicks } = createRoomWithClock();
     room.init('WXYZ');
