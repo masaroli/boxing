@@ -53,14 +53,18 @@ export function RingScreen({
     onMatchEvents,
   });
 
+  const togglePaused = () => {
+    onPlaySfx?.('menu-move');
+    setPaused((prev) => !prev);
+  };
+
   // Pause toggle via Esc or P during live/ready bout (ignore OS key-repeat so holding doesn't flicker)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (hud.outcome !== null || event.repeat) return;
       if (event.key === 'Escape' || event.code === 'KeyP') {
         event.preventDefault();
-        onPlaySfx?.('menu-move');
-        setPaused((prev) => !prev);
+        togglePaused();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -71,11 +75,6 @@ export function RingScreen({
     onPlaySfx?.('menu-confirm');
     setPaused(false);
     rematch();
-  };
-
-  const handleMainScreen = () => {
-    onPlaySfx?.('menu-back');
-    onMainScreen();
   };
 
   return (
@@ -102,8 +101,7 @@ export function RingScreen({
               title={paused ? 'Resume (Esc / P)' : 'Pause (Esc / P)'}
               onClick={(event) => {
                 event.currentTarget.blur();
-                onPlaySfx?.('menu-move');
-                setPaused((prev) => !prev);
+                togglePaused();
               }}
             >
               {paused ? '▶' : 'II'}
@@ -171,7 +169,7 @@ export function RingScreen({
               <button type="button" className="overlay-btn" onClick={handleRematch}>
                 REMATCH
               </button>
-              <button type="button" className="overlay-btn" onClick={handleMainScreen}>
+              <button type="button" className="overlay-btn" onClick={onMainScreen}>
                 MAIN SCREEN
               </button>
             </div>
@@ -192,7 +190,7 @@ export function RingScreen({
               >
                 REMATCH
               </button>
-              <button type="button" className="overlay-btn" onClick={handleMainScreen}>
+              <button type="button" className="overlay-btn" onClick={onMainScreen}>
                 MAIN SCREEN
               </button>
             </div>

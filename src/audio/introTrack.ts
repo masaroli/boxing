@@ -1,6 +1,8 @@
 // ~25.6-second Street Fighter II-inspired 16-bit arcade intro soundtrack (150 BPM, 16 bars, D minor / F / G / A).
 // Uses zero external audio assets — synthesized in real time with Web Audio API brass/lead/bass/drums.
 
+import { playFilteredNoise, type AudioGraph } from './synthPrimitives';
+
 export const INTRO_BPM = 150;
 const STEP_SEC = 60 / INTRO_BPM / 4; // 16th note = 0.10s
 const TOTAL_STEPS = 256; // 16 bars * 16 steps = 25.6s
@@ -162,15 +164,14 @@ export interface IntroTrackController {
   readonly stop: () => void;
 }
 
-export function startSf2IntroTrack(
-  ctx: AudioContext,
-  destination: AudioNode,
-  noiseBuffer: AudioBuffer,
-): IntroTrackController {
+export function startSf2IntroTrack(graph: AudioGraph): IntroTrackController {
+  const { ctx, destination, noiseBuffer } = graph;
   const trackGain = ctx.createGain();
+  trackGain.gain.value = 0.95;
   trackGain.gain.setValueAtTime(0.95, ctx.currentTime);
   trackGain.connect(destination);
 
+  const trackGraph: AudioGraph = { ctx, destination: trackGain, noiseBuffer };
   const activeSources = new Set<{ stop: (when?: number) => void }>();
   let stopped = false;
   let nextStep = 0;
@@ -270,40 +271,29 @@ export function startSf2IntroTrack(
   };
 
   const playSnare = (when: number) => {
-    const src = trackSource(ctx.createBufferSource());
-    src.buffer = noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1600, when);
-
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0.2, when);
-    env.gain.exponentialRampToValueAtTime(0.001, when + 0.11);
-
-    src.connect(filter);
-    filter.connect(env);
-    env.connect(trackGain);
-    src.start(when);
-    src.stop(when + 0.12);
+    trackSource(
+      playFilteredNoise(trackGraph, {
+        filterType: 'bandpass',
+        startHz: 1600,
+        when,
+        dur: 0.11,
+        gain: 0.2,
+        stopTail: 0.01,
+      }),
+    );
   };
 
   const playHiHat = (when: number, open: boolean) => {
-    const src = trackSource(ctx.createBufferSource());
-    src.buffer = noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'highpass';
-    filter.frequency.setValueAtTime(6500, when);
-
-    const dur = open ? 0.18 : 0.035;
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(open ? 0.11 : 0.06, when);
-    env.gain.exponentialRampToValueAtTime(0.001, when + dur);
-
-    src.connect(filter);
-    filter.connect(env);
-    env.connect(trackGain);
-    src.start(when);
-    src.stop(when + dur + 0.01);
+    trackSource(
+      playFilteredNoise(trackGraph, {
+        filterType: 'highpass',
+        startHz: 6500,
+        when,
+        dur: open ? 0.18 : 0.035,
+        gain: open ? 0.11 : 0.06,
+        stopTail: 0.01,
+      }),
+    );
   };
 
   const scheduleStep = (step: number, when: number) => {

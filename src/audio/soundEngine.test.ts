@@ -53,15 +53,9 @@ function createFakeAudioContext() {
       const node = {
         gain: {
           value: 1,
-          setValueAtTime: vi.fn((v: number) => {
-            node.gain.value = v;
-          }),
-          linearRampToValueAtTime: vi.fn((v: number) => {
-            node.gain.value = v;
-          }),
-          exponentialRampToValueAtTime: vi.fn((v: number) => {
-            node.gain.value = v;
-          }),
+          setValueAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
           cancelScheduledValues: vi.fn(),
         },
         connect: vi.fn(),
@@ -200,6 +194,22 @@ describe('Web Audio sound engine & SF2-inspired 25s intro sequencer', () => {
         beforeOsc + beforeBuf,
       );
     }
+
+    engine.dispose();
+  });
+
+  it('keeps master gain silent at 0 on muted unlock without spiking from Web Audio default 1.0', () => {
+    const fake = createFakeAudioContext();
+    const engine = createWebAudioSoundEngine({
+      createContext: () => fake.ctx as unknown as AudioContext,
+      initialMuted: true,
+    });
+
+    engine.unlock();
+    const masterGain = fake.gains[0];
+    expect(masterGain.gain.value).toBe(0);
+    expect(masterGain.gain.cancelScheduledValues).not.toHaveBeenCalled();
+    expect(masterGain.gain.linearRampToValueAtTime).not.toHaveBeenCalled();
 
     engine.dispose();
   });

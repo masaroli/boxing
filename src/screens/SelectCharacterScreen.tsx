@@ -71,9 +71,18 @@ export function SelectCharacterScreen({
   const meta = STEP_META[step];
 
   const goBackToP1 = () => {
+    if (step === 'p1') return;
     onPlaySfx?.('menu-back');
     setStep('p1');
     setCursorIndex(lockedP1Index);
+    setHoveredIndex(null);
+  };
+
+  const goBackToCpu = () => {
+    if (step !== 'ready') return;
+    onPlaySfx?.('menu-back');
+    setStep('cpu');
+    setCursorIndex(lockedCpuIndex);
     setHoveredIndex(null);
   };
 
@@ -96,6 +105,14 @@ export function SelectCharacterScreen({
     if (step === 'cpu') {
       setStep('ready');
       setHoveredIndex(null);
+    }
+  };
+
+  const handlePrimaryAction = () => {
+    if (step === 'ready') {
+      onStartBout();
+    } else {
+      confirmRosterIndex(safeCursorIndex);
     }
   };
 
@@ -137,23 +154,15 @@ export function SelectCharacterScreen({
           return;
         }
         event.preventDefault();
-        if (step === 'ready') {
-          onPlaySfx?.('menu-confirm');
-          onStartBout();
-        } else {
-          confirmRosterIndex(safeCursorIndex);
-        }
+        handlePrimaryAction();
       } else if (event.key === 'Escape' || event.key === 'Backspace') {
         event.preventDefault();
         if (step === 'p1') {
-          onPlaySfx?.('menu-back');
           onBackToTitle();
         } else if (step === 'cpu') {
           goBackToP1();
         } else {
-          onPlaySfx?.('menu-back');
-          setStep('cpu');
-          setCursorIndex(lockedCpuIndex);
+          goBackToCpu();
         }
       }
     };
@@ -204,11 +213,7 @@ export function SelectCharacterScreen({
           type="button"
           className={`hero-corner hero-corner--cpu${step === 'cpu' ? ' hero-corner--picking' : ''}`}
           disabled={step !== 'ready'}
-          onClick={() => {
-            if (step !== 'ready') return;
-            setStep('cpu');
-            setCursorIndex(lockedCpuIndex);
-          }}
+          onClick={goBackToCpu}
           title={step === 'ready' ? 'Click to change CPU fighter' : undefined}
         >
           {displayedCpu ? (
@@ -310,14 +315,7 @@ export function SelectCharacterScreen({
         type="button"
         data-keyboard-delegated="true"
         className={`fight-btn${step === 'ready' ? ' fight-btn--ready' : ''}`}
-        onClick={() => {
-          if (step === 'ready') {
-            onPlaySfx?.('menu-confirm');
-            onStartBout();
-          } else {
-            confirmRosterIndex(safeCursorIndex);
-          }
-        }}
+        onClick={handlePrimaryAction}
       >
         {meta.ctaLabel}
       </button>

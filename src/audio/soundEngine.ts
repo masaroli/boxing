@@ -3,6 +3,7 @@
 
 import type { MatchEvent } from '../engine/matchEngine';
 import { startSf2IntroTrack, type IntroTrackController } from './introTrack';
+import { createNoiseBuffer, playFilteredNoise, type AudioGraph } from './synthPrimitives';
 
 export type SfxId =
   | 'menu-move'
@@ -48,22 +49,8 @@ function createBrowserAudioContext(): AudioContext | null {
   }
 }
 
-function createNoiseBuffer(ctx: AudioContext): AudioBuffer {
-  const length = Math.max(1, Math.floor(ctx.sampleRate * 0.6));
-  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  // Deterministic white-noise fill so synthesis never depends on Math.random()
-  let state = 0x12345678;
-  for (let i = 0; i < length; i++) {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    data[i] = (state / 0xffffffff) * 2 - 1;
-  }
-  return buffer;
-}
-
 function playTone(
-  ctx: AudioContext,
-  dest: AudioNode,
+  graph: AudioGraph,
   options: {
     readonly type: OscillatorType;
     readonly startHz: number;
@@ -73,6 +60,7 @@ function playTone(
     readonly gain: number;
   },
 ): void {
+  const { ctx, destination } = graph;
   const when = ctx.currentTime + (options.delay ?? 0);
   const osc = ctx.createOscillator();
   osc.type = options.type;
@@ -87,48 +75,12 @@ function playTone(
   env.gain.exponentialRampToValueAtTime(0.001, when + options.dur);
 
   osc.connect(env);
-  env.connect(dest);
+  env.connect(destination);
   osc.start(when);
   osc.stop(when + options.dur + 0.015);
 }
 
-function playNoiseBurst(
-  ctx: AudioContext,
-  dest: AudioNode,
-  noiseBuffer: AudioBuffer,
-  options: {
-    readonly filterType: BiquadFilterType;
-    readonly startHz: number;
-    readonly endHz?: number;
-    readonly delay?: number;
-    readonly dur: number;
-    readonly gain: number;
-  },
-): void {
-  const when = ctx.currentTime + (options.delay ?? 0);
-  const src = ctx.createBufferSource();
-  src.buffer = noiseBuffer;
-
-  const filter = ctx.createBiquadFilter();
-  filter.type = options.filterType;
-  filter.frequency.setValueAtTime(options.startHz, when);
-  if (options.endHz !== undefined) {
-    filter.frequency.exponentialRampToValueAtTime(Math.max(40, options.endHz), when + options.dur);
-  }
-
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(options.gain, when);
-  env.gain.exponentialRampToValueAtTime(0.001, when + options.dur);
-
-  src.connect(filter);
-  filter.connect(env);
-  env.connect(dest);
-  src.start(when);
-  src.stop(when + options.dur + 0.015);
-}
-
-function playRingBellStrike(ctx: AudioContext, dest: AudioNode, delay = 0, dur = 0.55): void {
-  // Metallic inharmonic boxing bell partials
+function playRingBellStrike(graph: AudioGraph, delay = 0, dur = 0.55): void {
   const partials: readonly [number, number][] = [
     [880, 0.22],
     [1326, 0.16],
@@ -136,122 +88,114 @@ function playRingBellStrike(ctx: AudioContext, dest: AudioNode, delay = 0, dur =
     [3175, 0.07],
   ];
   for (const [hz, gain] of partials) {
-    playTone(ctx, dest, { type: 'sine', startHz: hz, delay, dur, gain });
+    playTone(graph, { type: 'sine', startHz: hz, delay, dur, gain });
   }
 }
 
-function synthesizeSfx(
-  ctx: AudioContext,
-  dest: AudioNode,
-  noiseBuffer: AudioBuffer,
-  id: SfxId,
-): void {
+function synthesizeSfx(graph: AudioGraph, id: SfxId): void {
+  const now = graph.ctx.currentTime;
+
   switch (id) {
     case 'menu-move':
-      playTone(ctx, dest, { type: 'square', startHz: 740, endHz: 980, dur: 0.045, gain: 0.12 });
+      playTone(graph, { type: 'square', startHz: 740, endHz: 980, dur: 0.045, gain: 0.12 });
       break;
 
     case 'menu-confirm':
-      playTone(ctx, dest, { type: 'square', startHz: 523.25, dur: 0.06, gain: 0.16 });
-      playTone(ctx, dest, { type: 'square', startHz: 783.99, delay: 0.055, dur: 0.1, gain: 0.18 });
+      playTone(graph, { type: 'square', startHz: 523.25, dur: 0.06, gain: 0.16 });
+      playTone(graph, { type: 'square', startHz: 783.99, delay: 0.055, dur: 0.1, gain: 0.18 });
       break;
 
     case 'menu-back':
-      playTone(ctx, dest, { type: 'square', startHz: 440, endHz: 260, dur: 0.09, gain: 0.14 });
+      playTone(graph, { type: 'square', startHz: 440, endHz: 260, dur: 0.09, gain: 0.14 });
       break;
 
     case 'bell':
-      playRingBellStrike(ctx, dest, 0, 0.62);
+      playRingBellStrike(graph, 0, 0.62);
       break;
 
     case 'closing-bell':
-      playRingBellStrike(ctx, dest, 0, 0.22);
-      playRingBellStrike(ctx, dest, 0.16, 0.22);
-      playRingBellStrike(ctx, dest, 0.32, 0.58);
+      playRingBellStrike(graph, 0, 0.22);
+      playRingBellStrike(graph, 0.16, 0.22);
+      playRingBellStrike(graph, 0.32, 0.58);
       break;
 
     case 'jab':
-      // Crisp 1pt jab snap
-      playNoiseBurst(ctx, dest, noiseBuffer, {
+      playFilteredNoise(graph, {
         filterType: 'bandpass',
         startHz: 1950,
         endHz: 900,
+        when: now,
         dur: 0.055,
         gain: 0.32,
       });
-      playTone(ctx, dest, { type: 'triangle', startHz: 390, endHz: 145, dur: 0.065, gain: 0.26 });
+      playTone(graph, { type: 'triangle', startHz: 390, endHz: 145, dur: 0.065, gain: 0.26 });
       break;
 
     case 'power':
-      // Heavy, unmistakable 2pt power punch thud
-      playTone(ctx, dest, { type: 'sine', startHz: 195, endHz: 38, dur: 0.16, gain: 0.52 });
-      playTone(ctx, dest, { type: 'sawtooth', startHz: 145, endHz: 58, dur: 0.11, gain: 0.22 });
-      playNoiseBurst(ctx, dest, noiseBuffer, {
+      playTone(graph, { type: 'sine', startHz: 195, endHz: 38, dur: 0.16, gain: 0.52 });
+      playTone(graph, { type: 'sawtooth', startHz: 145, endHz: 58, dur: 0.11, gain: 0.22 });
+      playFilteredNoise(graph, {
         filterType: 'lowpass',
         startHz: 950,
         endHz: 220,
+        when: now,
         dur: 0.11,
         gain: 0.42,
       });
       break;
 
     case 'block':
-      // Tight padded-leather glove block
-      playTone(ctx, dest, { type: 'triangle', startHz: 290, endHz: 150, dur: 0.055, gain: 0.22 });
-      playNoiseBurst(ctx, dest, noiseBuffer, {
+      playTone(graph, { type: 'triangle', startHz: 290, endHz: 150, dur: 0.055, gain: 0.22 });
+      playFilteredNoise(graph, {
         filterType: 'bandpass',
         startHz: 1100,
+        when: now,
         dur: 0.035,
         gain: 0.18,
       });
       break;
 
     case 'rope':
-      // Elastic rope bounce thump/twang
-      playTone(ctx, dest, { type: 'triangle', startHz: 125, endHz: 72, dur: 0.07, gain: 0.26 });
-      playTone(ctx, dest, { type: 'sine', startHz: 78, endHz: 118, delay: 0.05, dur: 0.08, gain: 0.18 });
+      playTone(graph, { type: 'triangle', startHz: 125, endHz: 72, dur: 0.07, gain: 0.26 });
+      playTone(graph, { type: 'sine', startHz: 78, endHz: 118, delay: 0.05, dur: 0.08, gain: 0.18 });
       break;
 
     case 'streak-flurry':
-      // 5-hit Yellow "Flurry!" rising major triad sting
       [523.25, 659.25, 783.99, 1046.5].forEach((hz, idx) => {
-        playTone(ctx, dest, { type: 'square', startHz: hz, delay: idx * 0.05, dur: 0.12, gain: 0.18 });
+        playTone(graph, { type: 'square', startHz: hz, delay: idx * 0.05, dur: 0.12, gain: 0.18 });
       });
       break;
 
     case 'streak-outclassing':
-      // 10-hit Red "Outclassing!" energetic power fanfare
       [587.33, 739.99, 880, 1174.66, 1479.98].forEach((hz, idx) => {
-        playTone(ctx, dest, { type: 'sawtooth', startHz: hz, delay: idx * 0.048, dur: 0.15, gain: 0.16 });
-        playTone(ctx, dest, { type: 'square', startHz: hz * 0.5, delay: idx * 0.048, dur: 0.12, gain: 0.1 });
+        playTone(graph, { type: 'sawtooth', startHz: hz, delay: idx * 0.048, dur: 0.15, gain: 0.16 });
+        playTone(graph, { type: 'square', startHz: hz * 0.5, delay: idx * 0.048, dur: 0.12, gain: 0.1 });
       });
       break;
 
     case 'streak-dominating':
-      // 20-hit Blue "Dominating!" heroic overdrive arpeggio
       [659.25, 830.61, 987.77, 1318.51, 1661.22, 1975.53].forEach((hz, idx) => {
-        playTone(ctx, dest, { type: 'sawtooth', startHz: hz, delay: idx * 0.045, dur: 0.18, gain: 0.18 });
-        playTone(ctx, dest, { type: 'triangle', startHz: hz * 0.5, delay: idx * 0.045, dur: 0.16, gain: 0.14 });
+        playTone(graph, { type: 'sawtooth', startHz: hz, delay: idx * 0.045, dur: 0.18, gain: 0.18 });
+        playTone(graph, { type: 'triangle', startHz: hz * 0.5, delay: idx * 0.045, dur: 0.16, gain: 0.14 });
       });
       break;
 
     case 'ko':
-      // Dramatic knockout boom + arcade victory brass fanfare
-      playTone(ctx, dest, { type: 'sine', startHz: 180, endHz: 32, dur: 0.28, gain: 0.55 });
-      playNoiseBurst(ctx, dest, noiseBuffer, {
+      playTone(graph, { type: 'sine', startHz: 180, endHz: 32, dur: 0.28, gain: 0.55 });
+      playFilteredNoise(graph, {
         filterType: 'lowpass',
         startHz: 1200,
         endHz: 140,
+        when: now,
         dur: 0.24,
         gain: 0.4,
       });
       [523.25, 659.25, 783.99, 1046.5].forEach((hz, idx) => {
-        const isFinal = idx === 3;
-        playTone(ctx, dest, {
+        playTone(graph, {
           type: 'sawtooth',
           startHz: hz,
           delay: 0.22 + idx * 0.09,
-          dur: isFinal ? 0.45 : 0.11,
+          dur: idx === 3 ? 0.45 : 0.11,
           gain: 0.19,
         });
       });
@@ -264,29 +208,35 @@ export function createWebAudioSoundEngine(
 ): SoundEngine {
   const createContext = options.createContext ?? createBrowserAudioContext;
   let muted = options.initialMuted ?? false;
-  let ctx: AudioContext | null = null;
-  let masterGain: GainNode | null = null;
-  let noiseBuffer: AudioBuffer | null = null;
+  let appliedGain = muted ? 0 : MASTER_VOLUME;
+  let graph: (AudioGraph & { readonly masterGain: GainNode }) | null = null;
   let introTrack: IntroTrackController | null = null;
 
-  const ensureContext = (): AudioContext | null => {
-    if (ctx) return ctx;
-    const created = createContext();
-    if (!created) return null;
-    ctx = created;
-    masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(muted ? 0 : MASTER_VOLUME, ctx.currentTime);
+  const ensureGraph = (): (AudioGraph & { readonly masterGain: GainNode }) | null => {
+    if (graph) return graph;
+    const ctx = createContext();
+    if (!ctx) return null;
+    const masterGain = ctx.createGain();
+    const initial = muted ? 0 : MASTER_VOLUME;
+    // Set intrinsic gain.value directly before connecting so initial unlock never spikes from 1.0
+    masterGain.gain.value = initial;
+    masterGain.gain.setValueAtTime(initial, ctx.currentTime);
     masterGain.connect(ctx.destination);
-    noiseBuffer = createNoiseBuffer(ctx);
-    return ctx;
+    appliedGain = initial;
+    graph = { ctx, destination: masterGain, masterGain, noiseBuffer: createNoiseBuffer(ctx) };
+    return graph;
   };
 
   const applyMute = () => {
-    if (!ctx || !masterGain) return;
+    const target = muted ? 0 : MASTER_VOLUME;
+    if (!graph || target === appliedGain) return;
+    const { ctx, masterGain } = graph;
     const now = ctx.currentTime;
     masterGain.gain.cancelScheduledValues(now);
-    masterGain.gain.setValueAtTime(masterGain.gain.value, now);
-    masterGain.gain.linearRampToValueAtTime(muted ? 0 : MASTER_VOLUME, now + 0.015);
+    masterGain.gain.setValueAtTime(appliedGain, now);
+    masterGain.gain.linearRampToValueAtTime(target, now + 0.015);
+    masterGain.gain.value = target;
+    appliedGain = target;
   };
 
   const stopIntroTrack = () => {
@@ -296,10 +246,10 @@ export function createWebAudioSoundEngine(
 
   return {
     unlock: () => {
-      const audioCtx = ensureContext();
-      if (!audioCtx) return;
-      if (audioCtx.state === 'suspended') {
-        void audioCtx.resume().catch(() => {
+      const g = ensureGraph();
+      if (!g) return;
+      if (g.ctx.state === 'suspended') {
+        void g.ctx.resume().catch(() => {
           // Ignore autoplay rejections gracefully
         });
       }
@@ -312,31 +262,29 @@ export function createWebAudioSoundEngine(
     },
 
     startIntroTrack: () => {
-      const audioCtx = ensureContext();
-      if (!audioCtx || !masterGain || !noiseBuffer) return;
+      const g = ensureGraph();
+      if (!g) return;
       stopIntroTrack();
-      introTrack = startSf2IntroTrack(audioCtx, masterGain, noiseBuffer);
+      introTrack = startSf2IntroTrack(g);
     },
 
     stopIntroTrack,
 
     playSfx: (id: SfxId) => {
       if (muted) return;
-      const audioCtx = ensureContext();
-      if (!audioCtx || !masterGain || !noiseBuffer) return;
-      if (audioCtx.state === 'suspended') {
-        void audioCtx.resume().catch(() => {});
+      const g = ensureGraph();
+      if (!g) return;
+      if (g.ctx.state === 'suspended') {
+        void g.ctx.resume().catch(() => {});
       }
-      synthesizeSfx(audioCtx, masterGain, noiseBuffer, id);
+      synthesizeSfx(g, id);
     },
 
     dispose: () => {
       stopIntroTrack();
-      if (ctx) {
-        void ctx.close().catch(() => {});
-        ctx = null;
-        masterGain = null;
-        noiseBuffer = null;
+      if (graph) {
+        void graph.ctx.close().catch(() => {});
+        graph = null;
       }
     },
   };

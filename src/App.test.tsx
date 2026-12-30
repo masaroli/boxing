@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -302,5 +303,86 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     const audioB = createMockAudioEngine();
     render(<App audioEngine={audioB.engine} />);
     expect(audioB.engine.setMuted).toHaveBeenCalledWith(true);
+  });
+
+  it('does not orphan the owned SoundEngine under React StrictMode when unlocking and skipping Screen 1', () => {
+    const createdContexts: Array<{ close: ReturnType<typeof vi.fn>; oscCount: number }> = [];
+    const FakeAudioContextCtor = vi.fn().mockImplementation(() => {
+      const record = { close: vi.fn().mockResolvedValue(undefined), oscCount: 0 };
+      createdContexts.push(record);
+      return {
+        state: 'suspended',
+        sampleRate: 44100,
+        currentTime: 0,
+        destination: {},
+        resume: vi.fn().mockResolvedValue(undefined),
+        close: record.close,
+        createGain: () => ({
+          gain: {
+            value: 1,
+            setValueAtTime: vi.fn(),
+            linearRampToValueAtTime: vi.fn(),
+            exponentialRampToValueAtTime: vi.fn(),
+            cancelScheduledValues: vi.fn(),
+          },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        }),
+        createOscillator: () => {
+          record.oscCount++;
+          return {
+            type: 'sine',
+            frequency: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+            connect: vi.fn(),
+            start: vi.fn(),
+            stop: vi.fn(),
+          };
+        },
+        createBiquadFilter: () => ({
+          type: 'lowpass',
+          frequency: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+          connect: vi.fn(),
+        }),
+        createBuffer: (_ch: number, len: number, sr: number) => ({
+          numberOfChannels: 1,
+          length: len,
+          sampleRate: sr,
+          getChannelData: () => new Float32Array(len),
+        }),
+        createBufferSource: () => ({
+          buffer: null,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        }),
+      };
+    });
+
+    vi.stubGlobal('AudioContext', FakeAudioContextCtor);
+    try {
+      const { unmount } = render(
+        <StrictMode>
+          <App />
+        </StrictMode>,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+      expect(createdContexts).toHaveLength(1);
+
+      // Skipping to Character Select stops the intro track on the SAME context (no orphaned engine!)
+      fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+      expect(createdContexts).toHaveLength(1);
+      const oscCountAfterSkip = createdContexts[0].oscCount;
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(createdContexts[0].oscCount).toBe(oscCountAfterSkip);
+
+      unmount();
+      expect(createdContexts[0].close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

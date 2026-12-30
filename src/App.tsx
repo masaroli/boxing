@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { pickContrastingOpponent, resolveMatchupSkins, ROSTER } from './art/skins';
 import {
   createWebAudioSoundEngine,
@@ -24,18 +24,17 @@ export function App({ audioEngine }: AppProps = {}) {
   const [hasUnlockedTitle, setHasUnlockedTitle] = useState(false);
   const [prefs, setPrefs] = useState<StoredPreferences>(() => loadPreferences());
 
-  const ownedAudioRef = useRef<SoundEngine | null>(null);
-  if (!audioEngine && ownedAudioRef.current === null) {
-    ownedAudioRef.current = createWebAudioSoundEngine({ initialMuted: prefs.muted });
-  }
-  const audio = audioEngine ?? ownedAudioRef.current!;
+  // Stable SoundEngine instance across React <StrictMode> double-invocation (never orphaned!)
+  const [ownedAudio] = useState<SoundEngine | null>(() =>
+    audioEngine ? null : createWebAudioSoundEngine({ initialMuted: prefs.muted }),
+  );
+  const audio = audioEngine ?? ownedAudio!;
 
   useEffect(() => {
     return () => {
-      ownedAudioRef.current?.dispose();
-      ownedAudioRef.current = null;
+      ownedAudio?.dispose();
     };
-  }, []);
+  }, [ownedAudio]);
 
   useEffect(() => {
     savePreferences(prefs);
@@ -71,8 +70,16 @@ export function App({ audioEngine }: AppProps = {}) {
   );
 
   const toggleMuted = useCallback(() => {
-    setPrefs((prev) => ({ ...prev, muted: !prev.muted }));
-  }, []);
+    setPrefs((prev) => {
+      const nextMuted = !prev.muted;
+      // Apply synchronously so unmuting lets a confirmation blip sound right away
+      audio.setMuted(nextMuted);
+      if (!nextMuted) {
+        audio.playSfx('menu-confirm');
+      }
+      return { ...prev, muted: nextMuted };
+    });
+  }, [audio]);
 
   const cycleDifficulty = useCallback((delta: 1 | -1 = 1) => {
     setPrefs((prev) => {
@@ -119,6 +126,7 @@ export function App({ audioEngine }: AppProps = {}) {
             onPlaySfx={playSfx}
             onSelectCharacter={() => {
               audio.stopIntroTrack();
+              audio.playSfx('menu-confirm');
               setScreen('select');
             }}
           />
@@ -133,8 +141,14 @@ export function App({ audioEngine }: AppProps = {}) {
             onPlaySfx={playSfx}
             onSelectPlayerSkin={selectPlayerSkin}
             onSelectCpuSkin={selectCpuSkin}
-            onStartBout={() => setScreen('ring')}
-            onBackToTitle={() => setScreen('title')}
+            onStartBout={() => {
+              audio.playSfx('menu-confirm');
+              setScreen('ring');
+            }}
+            onBackToTitle={() => {
+              audio.playSfx('menu-back');
+              setScreen('title');
+            }}
           />
         )}
 
@@ -148,6 +162,7 @@ export function App({ audioEngine }: AppProps = {}) {
             onPlaySfx={playSfx}
             onMatchEvents={handleMatchEvents}
             onMainScreen={() => {
+              audio.playSfx('menu-back');
               setHasUnlockedTitle(true);
               setScreen('title');
             }}

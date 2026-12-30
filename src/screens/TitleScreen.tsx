@@ -82,7 +82,6 @@ export function TitleScreen({
   const activateItem = (itemId: IntroMenuItemId) => {
     switch (itemId) {
       case 'select':
-        onPlaySfx?.('menu-confirm');
         onSelectCharacter();
         break;
       case 'options':
@@ -91,7 +90,6 @@ export function TitleScreen({
         setSelectedItemId('audio');
         break;
       case 'audio':
-        onPlaySfx?.('menu-confirm');
         onToggleMuted();
         break;
       case 'difficulty':
@@ -145,9 +143,7 @@ export function TitleScreen({
         }
       } else if (event.key === 'Escape' && phase === 'options') {
         event.preventDefault();
-        onPlaySfx?.('menu-back');
-        setPhase('menu');
-        setSelectedItemId('options');
+        activateItem('back');
       }
     };
     window.addEventListener('keydown', onKeyDown);
