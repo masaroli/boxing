@@ -109,6 +109,13 @@ export function App({ audioEngine }: AppProps = {}) {
     });
   }, []);
 
+  const returnToMainScreen = useCallback(() => {
+    audio.playSfx('menu-back');
+    setHasUnlockedTitle(true);
+    audio.startIntroTrack();
+    setScreen('title');
+  }, [audio]);
+
   const isTouchRing = screen === 'ring' && touchEnabled;
 
   return (
@@ -141,6 +148,7 @@ export function App({ audioEngine }: AppProps = {}) {
             playerSkin={playerSkin}
             cpuSkin={cpuSkin}
             muted={prefs.muted}
+            touchEnabled={touchEnabled}
             onToggleMuted={toggleMuted}
             onPlaySfx={playSfx}
             onSelectPlayerSkin={selectPlayerSkin}
@@ -149,10 +157,7 @@ export function App({ audioEngine }: AppProps = {}) {
               audio.playSfx('menu-confirm');
               setScreen('ring');
             }}
-            onBackToTitle={() => {
-              audio.playSfx('menu-back');
-              setScreen('title');
-            }}
+            onBackToTitle={returnToMainScreen}
           />
         )}
 
@@ -166,11 +171,7 @@ export function App({ audioEngine }: AppProps = {}) {
             onToggleMuted={toggleMuted}
             onPlaySfx={playSfx}
             onMatchEvents={handleMatchEvents}
-            onMainScreen={() => {
-              audio.playSfx('menu-back');
-              setHasUnlockedTitle(true);
-              setScreen('title');
-            }}
+            onMainScreen={returnToMainScreen}
           />
         )}
       </div>

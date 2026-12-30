@@ -276,6 +276,13 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
     expect(audioA.engine.stopIntroTrack).toHaveBeenCalled();
 
+    // Returning from Screen 2 to Main Screen restarts the intro soundtrack
+    fireEvent.click(screen.getByRole('button', { name: /← title/i }));
+    expect(audioA.engine.startIntroTrack).toHaveBeenCalledTimes(2);
+
+    // Go back to Screen 2 -> stops intro track again
+    fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+
     // Screen 2 arrow nav + lock plays menu SFX
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(audioA.sfxLog).toContain('menu-move');
@@ -295,6 +302,10 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     });
     expect(audioA.sfxLog.some((id) => id === 'jab' || id === 'power')).toBe(true);
     expect(audioA.sfxLog.some((id) => id === 'ko' || id === 'closing-bell')).toBe(true);
+
+    // Returning from Screen 3 to Main Screen restarts the intro soundtrack again
+    fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
+    expect(audioA.engine.startIntroTrack).toHaveBeenCalledTimes(3);
 
     // Mute and reload -> new App initializes audio engine with persisted muted = true
     fireEvent.click(screen.getByRole('button', { name: /mute sound/i }));
@@ -468,6 +479,42 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
       navigateToRing();
       expect(screen.getByRole('application', { name: /8-way movement joystick/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /^punch$/i })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('Screen 2 on mobile touch uses two-tap selection: 1st tap highlights with SELECT badge, 2nd tap confirms', () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({ matches: query === '(pointer: coarse)' })),
+    );
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+
+      // Step 1: First tap on RED SPIKE highlights it & displays SELECT over its avatar without locking P1
+      const redSpike = screen.getByRole('option', { name: /red spike/i });
+      fireEvent.click(redSpike);
+      expect(screen.getByRole('heading', { name: /select your fighter/i })).toBeInTheDocument();
+      expect(redSpike).toHaveTextContent(/SELECT/i);
+      expect(redSpike).not.toBeDisabled();
+
+      // Second tap on RED SPIKE confirms P1 and moves to Step 2 (CPU pick)
+      fireEvent.click(redSpike);
+      expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
+      expect(redSpike).toBeDisabled();
+
+      // Step 2: First tap on RONIN highlights it & displays SELECT without locking CPU yet
+      const ronin = screen.getByRole('option', { name: /ronin/i });
+      fireEvent.click(ronin);
+      expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
+      expect(ronin).toHaveTextContent(/SELECT/i);
+
+      // Second tap on RONIN confirms CPU and unlocks FIGHT!
+      fireEvent.click(ronin);
+      expect(screen.getByRole('button', { name: /fight!/i })).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

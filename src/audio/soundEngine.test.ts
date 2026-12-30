@@ -214,6 +214,26 @@ describe('Web Audio sound engine & SF2-inspired 25s intro sequencer', () => {
     engine.dispose();
   });
 
+  it('configures navigator.audioSession playback mode on unlock so iOS silent switch does not mute game audio', () => {
+    const audioSession = { type: 'ambient' };
+    Object.defineProperty(navigator, 'audioSession', {
+      value: audioSession,
+      configurable: true,
+    });
+    try {
+      const fake = createFakeAudioContext();
+      const engine = createWebAudioSoundEngine({
+        createContext: () => fake.ctx as unknown as AudioContext,
+      });
+
+      engine.unlock();
+      expect(audioSession.type).toBe('playback');
+      engine.dispose();
+    } finally {
+      delete (navigator as unknown as { audioSession?: unknown }).audioSession;
+    }
+  });
+
   it('fails gracefully without throwing when Web Audio API is unavailable', () => {
     const engine = createWebAudioSoundEngine({ createContext: () => null });
     expect(() => {
