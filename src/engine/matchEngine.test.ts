@@ -7,6 +7,7 @@ import {
   IDLE_INPUT,
   nextRandom,
   PLAYABLE_BOUNDS,
+  READY_LOCK_TICKS,
   RING_BOUNDS,
   ROUND_DURATION_TICKS,
   stepMatch,
@@ -623,5 +624,36 @@ describe('matchEngine', () => {
     const seqOne = nextRandom(oneMatch.rngState);
     expect(seqZero.value).not.toBe(seqOne.value);
     expect(nextRandom(1337)).toEqual(nextRandom(1337));
+  });
+
+  it('locks movement, punches, and round countdown during the 1.5s pre-round READY phase and emits bell on unlock', () => {
+    let state = createMatch({ seed: 9, readyLockTicks: READY_LOCK_TICKS });
+    const startLeftX = state.left.x;
+    const startRightX = state.right.x;
+    const activeInput: PlayerInput = { moveX: 1, moveY: -1, punch: true };
+
+    const allEvents: MatchEvent[] = [];
+    for (let i = 0; i < READY_LOCK_TICKS - 1; i++) {
+      const res = stepMatch(state, activeInput, activeInput);
+      state = res.state;
+      allEvents.push(...res.events);
+    }
+
+    expect(state.readyTicksRemaining).toBe(1);
+    expect(state.ticksRemaining).toBe(ROUND_DURATION_TICKS);
+    expect(state.left.x).toBe(startLeftX);
+    expect(state.right.x).toBe(startRightX);
+    expect(state.left.punch).toBeNull();
+    expect(allEvents).toEqual([]);
+
+    // Final ready tick unlocks combat and emits opening bell
+    const unlock = stepMatch(state, activeInput, activeInput);
+    expect(unlock.state.readyTicksRemaining).toBe(0);
+    expect(unlock.events).toEqual([{ type: 'bell', tick: READY_LOCK_TICKS }]);
+
+    // Next tick moves fighters and starts counting down the 1:00 clock
+    const live = stepMatch(unlock.state, activeInput, IDLE_INPUT);
+    expect(live.state.ticksRemaining).toBe(ROUND_DURATION_TICKS - 1);
+    expect(live.state.left.x).toBeGreaterThan(startLeftX);
   });
 });

@@ -1,6 +1,7 @@
 export const TICK_RATE = 60;
 export const ROUND_DURATION_SECONDS = 60;
 export const ROUND_DURATION_TICKS = TICK_RATE * ROUND_DURATION_SECONDS;
+export const READY_LOCK_TICKS = Math.round(TICK_RATE * 1.5); // 1.5s pre-round lock
 export const KO_SCORE = 50;
 
 export const ARENA_WIDTH = 200;
@@ -125,6 +126,7 @@ export type MatchOutcome =
   | { readonly reason: 'ko' | 'decision'; readonly winner: FighterSide };
 
 export type MatchEvent =
+  | { readonly type: 'bell'; readonly tick: number }
   | { readonly type: 'punch-thrown'; readonly attacker: FighterSide; readonly arm: Arm; readonly tick: number }
   | {
       readonly type: 'punch-blocked';
@@ -164,6 +166,7 @@ export type MatchEvent =
 
 export interface MatchState {
   readonly tick: number;
+  readonly readyTicksRemaining: number;
   readonly ticksRemaining: number;
   readonly status: 'playing' | 'finished';
   readonly outcome: MatchOutcome | null;
@@ -276,12 +279,14 @@ export function nextRandom(rngState: number): { value: number; nextState: number
   };
 }
 
-export function createMatch(options?: { seed?: number }): MatchState {
+export function createMatch(options?: { seed?: number; readyLockTicks?: number }): MatchState {
   const seed = (options?.seed ?? 1) >>> 0;
+  const readyTicksRemaining = Math.max(0, Math.floor(options?.readyLockTicks ?? 0));
   const centerY = (RING_BOUNDS.top + RING_BOUNDS.bottom) / 2;
 
   return {
     tick: 0,
+    readyTicksRemaining,
     ticksRemaining: ROUND_DURATION_TICKS,
     status: 'playing',
     outcome: null,
@@ -912,6 +917,20 @@ export function stepMatch(
 ): StepResult {
   if (state.status === 'finished') {
     return { state, events: [] };
+  }
+
+  if (state.readyTicksRemaining > 0) {
+    const nextTick = state.tick + 1;
+    const nextReady = state.readyTicksRemaining - 1;
+    const readyEvents: MatchEvent[] = nextReady === 0 ? [{ type: 'bell', tick: nextTick }] : [];
+    return {
+      state: {
+        ...state,
+        tick: nextTick,
+        readyTicksRemaining: nextReady,
+      },
+      events: readyEvents,
+    };
   }
 
   const events: MatchEvent[] = [];

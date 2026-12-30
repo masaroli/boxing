@@ -1,5 +1,5 @@
-import { pickContrastingOpponent, ROSTER } from '../art/skins';
-import type { AiDifficulty } from '../engine/aiController';
+import { pickContrastingOpponent, resolveMatchupSkins, ROSTER } from '../art/skins';
+import { AI_DIFFICULTIES, type AiDifficulty } from '../engine/aiController';
 
 export const PREFERENCES_STORAGE_KEY = 'boxing-v1-prefs';
 
@@ -9,8 +9,6 @@ export interface StoredPreferences {
   readonly playerSkinId: string;
   readonly cpuSkinId: string;
 }
-
-const VALID_DIFFICULTIES: readonly AiDifficulty[] = ['easy', 'normal', 'hard'];
 
 export const DEFAULT_PREFERENCES: StoredPreferences = {
   muted: false,
@@ -31,7 +29,7 @@ function getBrowserStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
 }
 
 function isDifficulty(value: unknown): value is AiDifficulty {
-  return typeof value === 'string' && VALID_DIFFICULTIES.includes(value as AiDifficulty);
+  return typeof value === 'string' && AI_DIFFICULTIES.includes(value as AiDifficulty);
 }
 
 export function loadPreferences(
@@ -51,13 +49,7 @@ export function loadPreferences(
       ? record.difficulty
       : DEFAULT_PREFERENCES.difficulty;
 
-    const playerSkin =
-      ROSTER.find((skin) => skin.id === record.playerSkinId) ?? ROSTER[0];
-    const requestedCpu = ROSTER.find((skin) => skin.id === record.cpuSkinId);
-    const cpuSkin =
-      requestedCpu && requestedCpu.id !== playerSkin.id
-        ? requestedCpu
-        : pickContrastingOpponent(playerSkin);
+    const { playerSkin, cpuSkin } = resolveMatchupSkins(record.playerSkinId, record.cpuSkinId);
 
     return {
       muted,

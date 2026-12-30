@@ -145,3 +145,17 @@ export function pickContrastingOpponent(player: BoxerCosmetic): BoxerCosmetic {
   }
   return best;
 }
+
+/** Resolve player and CPU skins from persisted/requested IDs, guaranteeing they are always distinct. */
+export function resolveMatchupSkins(
+  playerSkinId: unknown,
+  cpuSkinId: unknown,
+): { readonly playerSkin: BoxerCosmetic; readonly cpuSkin: BoxerCosmetic } {
+  const playerSkin = ROSTER.find((skin) => skin.id === playerSkinId) ?? ROSTER[0];
+  const requestedCpu = ROSTER.find((skin) => skin.id === cpuSkinId);
+  const cpuSkin =
+    requestedCpu && requestedCpu.id !== playerSkin.id
+      ? requestedCpu
+      : pickContrastingOpponent(playerSkin);
+  return { playerSkin, cpuSkin };
+}

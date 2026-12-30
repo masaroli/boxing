@@ -3,16 +3,15 @@
 import { useEffect, useRef } from 'react';
 import { AVATAR_SIZE, drawBoxerAvatar } from '../art/boxerAvatar';
 import { Frame, hex } from '../art/frame';
-import { drawSoundIcon, SOUND_ICON_H, SOUND_ICON_W } from '../art/introScene';
 import { drawPixelTextCentered } from '../art/pixelFont';
 import type { BoxerCosmetic } from '../art/skins';
+import { drawSoundIcon, SOUND_ICON_H, SOUND_ICON_W } from '../art/uiIcons';
 
 export interface BoxerAvatarCanvasProps {
   readonly skin: BoxerCosmetic;
   readonly facing?: 1 | -1;
   readonly bgMode: 'tile' | 'hero';
   readonly animate?: boolean;
-  readonly scale?: number;
   readonly className?: string;
 }
 
@@ -21,7 +20,6 @@ export function BoxerAvatarCanvas({
   facing = 1,
   bgMode,
   animate = false,
-  scale = 2,
   className = '',
 }: BoxerAvatarCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -74,7 +72,6 @@ export function BoxerAvatarCanvas({
       width={AVATAR_SIZE}
       height={AVATAR_SIZE}
       className={`pixel-canvas ${className}`.trim()}
-      style={{ width: AVATAR_SIZE * scale, height: AVATAR_SIZE * scale }}
     />
   );
 }
@@ -100,7 +97,7 @@ export function VsPixelCanvas({ scale = 2 }: { readonly scale?: number }) {
       fill: [hex('#fffbeb'), hex('#fde047'), hex('#f59e0b'), hex('#ea580c')],
       bevel: { light: hex('#ffffff'), dark: hex('#7f1d1d') },
       outline: hex('#050811'),
-      outline2: hex('#ef4444'),
+      outerOutline: hex('#ef4444'),
       shadow: { color: hex('#050811'), dx: 2, dy: 3 },
     });
 

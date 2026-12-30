@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { pickContrastingOpponent, ROSTER } from './art/skins';
-import type { AiDifficulty } from './engine/aiController';
+import { pickContrastingOpponent, resolveMatchupSkins, ROSTER } from './art/skins';
+import { AI_DIFFICULTIES } from './engine/aiController';
 import { RingScreen } from './screens/RingScreen';
 import { SelectCharacterScreen } from './screens/SelectCharacterScreen';
 import { TitleScreen } from './screens/TitleScreen';
 import { loadPreferences, savePreferences, type StoredPreferences } from './storage/preferences';
 
 type ScreenId = 'title' | 'select' | 'ring';
-
-const DIFFICULTIES: readonly AiDifficulty[] = ['easy', 'normal', 'hard'];
 
 export function App() {
   const [screen, setScreen] = useState<ScreenId>('title');
@@ -19,15 +17,10 @@ export function App() {
     savePreferences(prefs);
   }, [prefs]);
 
-  const playerSkin = useMemo(
-    () => ROSTER.find((skin) => skin.id === prefs.playerSkinId) ?? ROSTER[0],
-    [prefs.playerSkinId],
+  const { playerSkin, cpuSkin } = useMemo(
+    () => resolveMatchupSkins(prefs.playerSkinId, prefs.cpuSkinId),
+    [prefs.playerSkinId, prefs.cpuSkinId],
   );
-
-  const cpuSkin = useMemo(() => {
-    const found = ROSTER.find((skin) => skin.id === prefs.cpuSkinId);
-    return found && found.id !== playerSkin.id ? found : pickContrastingOpponent(playerSkin);
-  }, [prefs.cpuSkinId, playerSkin]);
 
   const toggleMuted = useCallback(() => {
     setPrefs((prev) => ({ ...prev, muted: !prev.muted }));
@@ -35,8 +28,8 @@ export function App() {
 
   const cycleDifficulty = useCallback((delta: 1 | -1 = 1) => {
     setPrefs((prev) => {
-      const idx = DIFFICULTIES.indexOf(prev.difficulty);
-      const next = DIFFICULTIES[(idx + delta + DIFFICULTIES.length) % DIFFICULTIES.length];
+      const idx = AI_DIFFICULTIES.indexOf(prev.difficulty);
+      const next = AI_DIFFICULTIES[(idx + delta + AI_DIFFICULTIES.length) % AI_DIFFICULTIES.length];
       return { ...prev, difficulty: next };
     });
   }, []);
@@ -44,8 +37,9 @@ export function App() {
   const selectPlayerSkin = useCallback((id: string) => {
     setPrefs((prev) => {
       const chosen = ROSTER.find((skin) => skin.id === id) ?? ROSTER[0];
-      const nextCpuId =
-        prev.cpuSkinId === chosen.id ? pickContrastingOpponent(chosen).id : prev.cpuSkinId;
+      // Keep saved CPU when re-confirming the same P1; auto-pick a contrasting CPU when switching P1
+      const keepSavedCpu = chosen.id === prev.playerSkinId && prev.cpuSkinId !== chosen.id;
+      const nextCpuId = keepSavedCpu ? prev.cpuSkinId : pickContrastingOpponent(chosen).id;
       return { ...prev, playerSkinId: chosen.id, cpuSkinId: nextCpuId };
     });
   }, []);
@@ -66,7 +60,7 @@ export function App() {
             initialPhase={hasUnlockedTitle ? 'menu' : 'attract'}
             muted={prefs.muted}
             difficulty={prefs.difficulty}
-            onUnlockAudio={() => setHasUnlockedTitle(true)}
+            onPressStart={() => setHasUnlockedTitle(true)}
             onToggleMuted={toggleMuted}
             onCycleDifficulty={cycleDifficulty}
             onSelectCharacter={() => setScreen('select')}

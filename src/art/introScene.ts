@@ -4,19 +4,56 @@
 import type { AiDifficulty } from '../engine/aiController';
 import { bayer, type Color, Frame, hex, mix, noise, scaleColor } from './frame';
 import { drawPixelText, drawPixelTextCentered, measureText } from './pixelFont';
+import { drawSoundIcon } from './uiIcons';
 
 export const INTRO_W = 216;
 export const INTRO_H = 384;
 
 export type IntroPhase = 'attract' | 'menu' | 'options';
-export type IntroMenuIndex = 0 | 1 | 2;
+export type IntroMenuItemId = 'select' | 'options' | 'audio' | 'difficulty' | 'back';
+
+export interface IntroMenuRow {
+  readonly id: IntroMenuItemId;
+  readonly label: string;
+  readonly ariaLabel: string;
+  readonly y: number;
+}
 
 export interface IntroRenderState {
   readonly timeSec: number;
   readonly phase: IntroPhase;
-  readonly menuIndex: IntroMenuIndex;
+  readonly selectedItemId: IntroMenuItemId;
   readonly muted: boolean;
   readonly difficulty: AiDifficulty;
+}
+
+/** Single source of truth for Screen 1's pixel-painted menu rows AND DOM hit-targets. */
+export function getIntroMenuRows(
+  phase: Exclude<IntroPhase, 'attract'>,
+  muted: boolean,
+  difficulty: AiDifficulty,
+): readonly IntroMenuRow[] {
+  if (phase === 'menu') {
+    return [
+      { id: 'select', label: 'SELECT CHARACTER', ariaLabel: 'Select Character', y: 262 },
+      { id: 'options', label: 'OPTIONS', ariaLabel: 'Options', y: 278 },
+    ];
+  }
+  return [
+    {
+      id: 'audio',
+      label: `AUDIO: ${muted ? 'OFF' : 'ON'}`,
+      ariaLabel: `Audio ${muted ? 'Off' : 'On'}`,
+      y: 255,
+    },
+    {
+      id: 'difficulty',
+      label: `DIFFICULTY: ${difficulty.toUpperCase()}`,
+      ariaLabel: `Difficulty ${difficulty}`,
+      y: 270,
+    },
+    { id: 'back', label: 'BACK', ariaLabel: 'Back', y: 285 },
+  ];
 }
 
 const FAN_CHEER: readonly string[] = [
@@ -115,6 +152,42 @@ const SHIRT_RAMPS: readonly (readonly [Color, Color])[] = [
   [hex('#5c3412'), hex('#995a22')],
 ];
 
+interface CrowdBandSpec {
+  readonly yTop: number;
+  readonly spacing: number;
+  readonly offsetX: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly rowSeed: number;
+  readonly brightness: number;
+}
+
+const CROWD_BANDS: readonly CrowdBandSpec[] = [
+  { yTop: 93, spacing: 14, offsetX: 7, scaleX: 1, scaleY: 1, rowSeed: 0, brightness: 0.34 },
+  { yTop: 111, spacing: 17, offsetX: 6, scaleX: 1.15, scaleY: 1.75, rowSeed: 1, brightness: 0.56 },
+  { yTop: 142, spacing: 21, offsetX: 13, scaleX: 1.35, scaleY: 2.0, rowSeed: 2, brightness: 0.74 },
+  { yTop: 173, spacing: 25, offsetX: 4, scaleX: 1.55, scaleY: 2.15, rowSeed: 3, brightness: 0.9 },
+  { yTop: 203, spacing: 34, offsetX: 18, scaleX: 2.0, scaleY: 2.2, rowSeed: 4, brightness: 1.04 },
+];
+
+interface CameraFlashEvent {
+  readonly x: number;
+  readonly y: number;
+  readonly periodSec: number;
+  readonly phaseOffsetSec: number;
+}
+
+const CAMERA_FLASH_EVENTS: readonly CameraFlashEvent[] = [
+  { x: 38, y: 122, periodSec: 2.9, phaseOffsetSec: 0.2 },
+  { x: 172, y: 152, periodSec: 3.4, phaseOffsetSec: 1.1 },
+  { x: 58, y: 184, periodSec: 3.1, phaseOffsetSec: 1.9 },
+  { x: 146, y: 120, periodSec: 4.1, phaseOffsetSec: 0.7 },
+  { x: 112, y: 154, periodSec: 3.7, phaseOffsetSec: 2.4 },
+  { x: 186, y: 186, periodSec: 2.7, phaseOffsetSec: 1.5 },
+  { x: 26, y: 152, periodSec: 3.9, phaseOffsetSec: 3.0 },
+  { x: 92, y: 186, periodSec: 3.3, phaseOffsetSec: 0.5 },
+];
+
 let cachedStaticIntro: Frame | null = null;
 
 function stampSpectator(
@@ -122,11 +195,10 @@ function stampSpectator(
   sprite: readonly string[],
   cx: number,
   topY: number,
-  scaleX: number,
-  scaleY: number,
+  band: Pick<CrowdBandSpec, 'scaleX' | 'scaleY' | 'brightness'>,
   seed: number,
-  brightness: number,
 ): void {
+  const { scaleX, scaleY, brightness } = band;
   const skin = SKIN_RAMPS[seed % SKIN_RAMPS.length];
   const hair = HAIR_RAMPS[(seed * 3 + 1) % HAIR_RAMPS.length];
   const shirt = SHIRT_RAMPS[(seed * 5 + 2) % SHIRT_RAMPS.length];
@@ -179,29 +251,18 @@ function stampSpectator(
       }
       const px = startX + Math.floor(c * scaleX);
       const py = topY + Math.floor(r * scaleY);
-      const pw = Math.max(1, Math.ceil(scaleX));
-      const ph = Math.max(1, Math.ceil(scaleY));
-      frame.rect(px, py, pw, ph, col);
+      frame.rect(px, py, Math.max(1, Math.ceil(scaleX)), Math.max(1, Math.ceil(scaleY)), col);
     }
   }
 }
 
-function drawCrowdBand(
-  frame: Frame,
-  yTop: number,
-  spacing: number,
-  offsetX: number,
-  scaleX: number,
-  scaleY: number,
-  rowSeed: number,
-  brightness: number,
-): void {
+function drawCrowdBand(frame: Frame, band: CrowdBandSpec): void {
   let idx = 0;
-  for (let x = offsetX; x < INTRO_W + spacing; x += spacing) {
-    const seed = rowSeed * 37 + idx * 13;
-    const sprite = FAN_SPRITES[(seed + rowSeed) % FAN_SPRITES.length];
+  for (let x = band.offsetX; x < INTRO_W + band.spacing; x += band.spacing) {
+    const seed = band.rowSeed * 37 + idx * 13;
+    const sprite = FAN_SPRITES[(seed + band.rowSeed) % FAN_SPRITES.length];
     const jitterY = (seed % 3) - 1;
-    stampSpectator(frame, sprite, x, yTop + jitterY, scaleX, scaleY, seed, brightness);
+    stampSpectator(frame, sprite, x, band.yTop + jitterY, band, seed);
     idx++;
   }
 }
@@ -223,7 +284,6 @@ function buildStaticIntroFrame(): Frame {
 
   const frame = new Frame(INTRO_W, INTRO_H);
 
-  // Upper dark stadium space cleanly holding the title above the crowd
   frame.fill(hex('#05070d'));
   for (let y = 0; y < 104; y++) {
     for (let x = 0; x < INTRO_W; x++) {
@@ -240,7 +300,6 @@ function buildStaticIntroFrame(): Frame {
     frame.rect(x, 0, 2, 16, hex('#0d1424'));
   }
 
-  // Cyan/blue beveled "BOXING" logo + tight subtitle cleanly above the crowd
   drawPixelTextCentered(frame, 'BOXING', INTRO_W / 2, 32, {
     cell: 4,
     bold: true,
@@ -249,7 +308,7 @@ function buildStaticIntroFrame(): Frame {
     fill: [hex('#ffffff'), hex('#bae6fd'), hex('#38bdf8'), hex('#2563eb'), hex('#1e3a8a')],
     bevel: { light: hex('#ffffff'), dark: hex('#082f49') },
     outline: hex('#020617'),
-    outline2: hex('#ef4444'),
+    outerOutline: hex('#ef4444'),
     shadow: { color: hex('#020617'), dx: 3, dy: 4 },
   });
 
@@ -262,20 +321,16 @@ function buildStaticIntroFrame(): Frame {
     shadow: { color: hex('#020617'), dx: 1, dy: 1 },
   });
 
-  // Warm-amber spectator bands separated by Red / White / Cyan / White ropes
   frame.rect(0, 98, INTRO_W, 134, hex('#060408'));
-  drawCrowdBand(frame, 93, 14, 7, 1, 1, 0, 0.34);
-  drawCrowdBand(frame, 111, 17, 6, 1.15, 1.75, 1, 0.56);
-  drawCrowdBand(frame, 142, 21, 13, 1.35, 2.0, 2, 0.74);
-  drawCrowdBand(frame, 173, 25, 4, 1.55, 2.15, 3, 0.9);
-  drawCrowdBand(frame, 203, 34, 18, 2.0, 2.2, 4, 1.04);
+  for (const band of CROWD_BANDS) {
+    drawCrowdBand(frame, band);
+  }
 
   drawHorizontalRope(frame, 104, hex('#fca5a5'), hex('#dc2626'), hex('#7f1d1d'));
   drawHorizontalRope(frame, 136, hex('#ffffff'), hex('#e2e8f0'), hex('#64748b'));
   drawHorizontalRope(frame, 168, hex('#bae6fd'), hex('#38bdf8'), hex('#1d4ed8'));
   drawHorizontalRope(frame, 200, hex('#ffffff'), hex('#e2e8f0'), hex('#64748b'));
 
-  // Apron rail + pale-blue dithered ring canvas mat
   const railTop = 228;
   frame.rect(0, railTop, INTRO_W, 2, hex('#091322'));
   frame.rect(0, railTop + 2, INTRO_W, 3, hex('#7dd3fc'));
@@ -303,7 +358,6 @@ function buildStaticIntroFrame(): Frame {
     }
   }
 
-  // Perspective floor championship medallion emblem
   const emX = INTRO_W / 2;
   const emY = 344;
   const rx = 90;
@@ -408,17 +462,6 @@ function drawCameraFlash(frame: Frame, cx: number, cy: number, stage: 1 | 2 | 3)
   }
 }
 
-const CAMERA_FLASH_EVENTS: readonly (readonly [number, number, number, number])[] = [
-  [38, 122, 2.9, 0.2],
-  [172, 152, 3.4, 1.1],
-  [58, 184, 3.1, 1.9],
-  [146, 120, 4.1, 0.7],
-  [112, 154, 3.7, 2.4],
-  [186, 186, 2.7, 1.5],
-  [26, 152, 3.9, 3.0],
-  [92, 186, 3.3, 0.5],
-];
-
 const ACTIVE_MENU_STYLE = {
   cell: 2,
   bold: true,
@@ -437,65 +480,6 @@ const INACTIVE_MENU_STYLE = {
   shadow: { color: hex('#050811'), dx: 1, dy: 2 },
 } as const;
 
-const SPEAKER_ON: readonly string[] = [
-  '.....kk....k..',
-  '....kSk...kwk.',
-  '...kSSk.k..kwk',
-  '.kkSSSkkwk..wk',
-  'kSSsSSk.wk..wk',
-  'kSSsSSk.wk..wk',
-  'kSSsSSk.wk..wk',
-  '.kkSSSkkwk..wk',
-  '...kSSk.k..kwk',
-  '....kSk...kwk.',
-  '.....kk....k..',
-];
-
-const SPEAKER_MUTED: readonly string[] = [
-  '.....kk.......',
-  '....kSk.......',
-  '...kSSk.k...k.',
-  '.kkSSSkkrk.krk',
-  'kSSsSSk.krkrk.',
-  'kSSsSSk..krk..',
-  'kSSsSSk.krkrk.',
-  '.kkSSSkkrk.krk',
-  '...kSSk.k...k.',
-  '....kSk.......',
-  '.....kk.......',
-];
-
-export const SOUND_ICON_W = 14;
-export const SOUND_ICON_H = 11;
-
-export function drawSoundIcon(frame: Frame, left: number, top: number, muted: boolean): void {
-  const sprite = muted ? SPEAKER_MUTED : SPEAKER_ON;
-  const outline = hex('#020617');
-  const dark = hex('#94a3b8');
-  const light = hex('#f8fafc');
-  const wave = hex('#fde047');
-  const red = hex('#ef4444');
-
-  for (let r = 0; r < sprite.length; r++) {
-    const row = sprite[r];
-    for (let c = 0; c < row.length; c++) {
-      const ch = row[c];
-      if (ch === '.') continue;
-      const col =
-        ch === 'k'
-          ? outline
-          : ch === 's'
-            ? dark
-            : ch === 'S'
-              ? light
-              : ch === 'w'
-                ? wave
-                : red;
-      frame.set(left + c, top + r, col);
-    }
-  }
-}
-
 function drawCenteredMenuRow(frame: Frame, label: string, y: number, active: boolean): void {
   const style = {
     ...(active ? ACTIVE_MENU_STYLE : INACTIVE_MENU_STYLE),
@@ -513,18 +497,18 @@ function drawCenteredMenuRow(frame: Frame, label: string, y: number, active: boo
 export function renderIntroScene(frame: Frame, state: IntroRenderState): void {
   frame.copyFrom(buildStaticIntroFrame());
 
-  for (const [fx, fy, period, offset] of CAMERA_FLASH_EVENTS) {
-    const phase = (state.timeSec + offset) % period;
+  for (const flash of CAMERA_FLASH_EVENTS) {
+    const phase = (state.timeSec + flash.phaseOffsetSec) % flash.periodSec;
     if (phase < 0.07) {
-      drawCameraFlash(frame, fx, fy, 1);
+      drawCameraFlash(frame, flash.x, flash.y, 1);
     } else if (phase < 0.14) {
-      drawCameraFlash(frame, fx, fy, 2);
+      drawCameraFlash(frame, flash.x, flash.y, 2);
     } else if (phase < 0.25) {
-      drawCameraFlash(frame, fx, fy, 3);
+      drawCameraFlash(frame, flash.x, flash.y, 3);
     } else if (phase < 0.32) {
-      drawCameraFlash(frame, fx, fy, 2);
+      drawCameraFlash(frame, flash.x, flash.y, 2);
     } else if (phase < 0.38) {
-      drawCameraFlash(frame, fx, fy, 1);
+      drawCameraFlash(frame, flash.x, flash.y, 1);
     }
   }
 
@@ -540,18 +524,8 @@ export function renderIntroScene(frame: Frame, state: IntroRenderState): void {
     return;
   }
 
-  if (state.phase === 'menu') {
-    drawCenteredMenuRow(frame, 'SELECT CHARACTER', 262, state.menuIndex === 0);
-    drawCenteredMenuRow(frame, 'OPTIONS', 278, state.menuIndex === 1);
-    return;
+  const rows = getIntroMenuRows(state.phase, state.muted, state.difficulty);
+  for (const row of rows) {
+    drawCenteredMenuRow(frame, row.label, row.y, row.id === state.selectedItemId);
   }
-
-  drawCenteredMenuRow(frame, `AUDIO: ${state.muted ? 'OFF' : 'ON'}`, 255, state.menuIndex === 0);
-  drawCenteredMenuRow(
-    frame,
-    `DIFFICULTY: ${state.difficulty.toUpperCase()}`,
-    270,
-    state.menuIndex === 1,
-  );
-  drawCenteredMenuRow(frame, 'BACK', 285, state.menuIndex === 2);
 }

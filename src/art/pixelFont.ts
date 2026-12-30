@@ -65,7 +65,7 @@ export interface PixelTextStyle {
   readonly fill: readonly Color[];
   readonly bevel?: { readonly light: Color; readonly dark: Color };
   readonly outline?: Color;
-  readonly outline2?: Color;
+  readonly outerOutline?: Color;
   readonly shadow?: { readonly color: Color; readonly dx: number; readonly dy: number };
 }
 
@@ -133,7 +133,7 @@ export function drawPixelText(
   const cell = style.cell ?? 1;
   const at = (mx: number, my: number) => (mx >= 0 && my >= 0 && mx < w && my < h ? mask[my * w + mx] : 0);
   const o1 = style.outline !== undefined ? 1 : 0;
-  const o2 = style.outline2 !== undefined ? 1 : 0;
+  const o2 = style.outerOutline !== undefined ? 1 : 0;
   const pad = o1 + o2;
 
   const stampDilated = (radius: number, ox: number, oy: number, color: Color) => {
@@ -154,8 +154,8 @@ export function drawPixelText(
       stampDilated(pad, ox, oy, style.shadow.color);
     }
   }
-  if (style.outline2 !== undefined) {
-    stampDilated(pad, 0, 0, style.outline2);
+  if (style.outerOutline !== undefined) {
+    stampDilated(pad, 0, 0, style.outerOutline);
   }
   if (style.outline !== undefined) {
     stampDilated(1, 0, 0, style.outline);

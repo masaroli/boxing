@@ -1,8 +1,22 @@
 import { useEffect, useState } from 'react';
-import { pickContrastingOpponent, ROSTER, type BoxerCosmetic } from '../art/skins';
+import { ROSTER, type BoxerCosmetic } from '../art/skins';
 import { BoxerAvatarCanvas, SoundIconCanvas, VsPixelCanvas } from '../components/PixelCanvases';
 
 type SelectStep = 'p1' | 'cpu' | 'ready';
+
+const STEP_META: Record<
+  SelectStep,
+  { readonly heading: string; readonly ctaLabel: string; readonly isCpuTitle: boolean }
+> = {
+  p1: { heading: 'SELECT YOUR FIGHTER', ctaLabel: 'LOCK P1 FIGHTER →', isCpuTitle: false },
+  cpu: { heading: 'SELECT CPU FIGHTER', ctaLabel: 'LOCK CPU FIGHTER →', isCpuTitle: true },
+  ready: { heading: 'SELECT FIGHTER', ctaLabel: 'FIGHT! →', isCpuTitle: false },
+};
+
+function findRosterIndex(id: string): number {
+  const idx = ROSTER.findIndex((fighter) => fighter.id === id);
+  return idx >= 0 ? idx : 0;
+}
 
 export interface SelectCharacterScreenProps {
   readonly playerSkin: BoxerCosmetic;
@@ -26,12 +40,19 @@ export function SelectCharacterScreen({
   onBackToTitle,
 }: SelectCharacterScreenProps) {
   const [step, setStep] = useState<SelectStep>('p1');
-  const [cursorIndex, setCursorIndex] = useState<number>(() =>
-    Math.max(0, ROSTER.findIndex((f) => f.id === playerSkin.id)),
-  );
+  const [cursorIndex, setCursorIndex] = useState<number>(() => findRosterIndex(playerSkin.id));
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
-  const lockedP1Index = ROSTER.findIndex((f) => f.id === playerSkin.id);
+  const lockedP1Index = findRosterIndex(playerSkin.id);
+  const lockedCpuIndex = findRosterIndex(cpuSkin.id);
+
+  // Keep Step-2 CPU cursor aligned when App resolves a fresh contrasting CPU after P1 locks in
+  useEffect(() => {
+    if (step === 'cpu') {
+      setCursorIndex(lockedCpuIndex);
+    }
+  }, [step, lockedCpuIndex]);
+
   const safeCursorIndex =
     step === 'cpu' && cursorIndex === lockedP1Index
       ? (lockedP1Index + 1) % ROSTER.length
@@ -42,37 +63,39 @@ export function SelectCharacterScreen({
       : safeCursorIndex;
   const previewFighter = ROSTER[previewIndex] ?? ROSTER[0];
 
-  // During Step 1 ('p1'), CPU is hidden until P1 locks in
   const displayedP1 = step === 'p1' ? previewFighter : playerSkin;
   const displayedCpu = step === 'p1' ? null : step === 'cpu' ? previewFighter : cpuSkin;
+  const meta = STEP_META[step];
+
+  const goBackToP1 = () => {
+    setStep('p1');
+    setCursorIndex(lockedP1Index);
+    setHoveredIndex(null);
+  };
 
   const confirmRosterIndex = (idx: number) => {
     const picked = ROSTER[idx];
     if (!picked) return;
 
     if (step === 'p1') {
-      const keepSavedCpu = picked.id === playerSkin.id && cpuSkin.id !== picked.id;
-      const targetCpuId = keepSavedCpu ? cpuSkin.id : pickContrastingOpponent(picked).id;
       onSelectPlayerSkin(picked.id);
-      const nextCpuIdx = ROSTER.findIndex((f) => f.id === targetCpuId);
       setStep('cpu');
-      setCursorIndex(nextCpuIdx >= 0 && nextCpuIdx !== idx ? nextCpuIdx : (idx + 1) % ROSTER.length);
       setHoveredIndex(null);
-    } else if (step === 'cpu') {
-      if (picked.id === playerSkin.id) return;
-      setCursorIndex(idx);
-      onSelectCpuSkin(picked.id);
+      return;
+    }
+
+    if (picked.id === playerSkin.id) return;
+    setCursorIndex(idx);
+    onSelectCpuSkin(picked.id);
+    if (step === 'cpu') {
       setStep('ready');
       setHoveredIndex(null);
-    } else {
-      if (picked.id === playerSkin.id) return;
-      setCursorIndex(idx);
-      onSelectCpuSkin(picked.id);
     }
   };
 
   useEffect(() => {
     const stepCursor = (delta: number) => {
+      if (step === 'ready') return;
       const count = ROSTER.length;
       const blocked = step === 'cpu' ? lockedP1Index : -1;
       setHoveredIndex(null);
@@ -102,6 +125,10 @@ export function SelectCharacterScreen({
         event.preventDefault();
         stepCursor(-cols);
       } else if (event.key === 'Enter' || event.key === ' ') {
+        // Respect keyboard focus on auxiliary buttons (Mute, ← TITLE, ← CHANGE P1, Hero corners)
+        if (event.target instanceof HTMLButtonElement && !event.target.dataset.keyboardDelegated) {
+          return;
+        }
         event.preventDefault();
         if (step === 'ready') {
           onStartBout();
@@ -112,12 +139,11 @@ export function SelectCharacterScreen({
         event.preventDefault();
         if (step === 'p1') {
           onBackToTitle();
+        } else if (step === 'cpu') {
+          goBackToP1();
         } else {
-          const prevStep: SelectStep = step === 'ready' ? 'cpu' : 'p1';
-          setStep(prevStep);
-          const targetId = prevStep === 'p1' ? playerSkin.id : cpuSkin.id;
-          const found = ROSTER.findIndex((f) => f.id === targetId);
-          if (found >= 0) setCursorIndex(found);
+          setStep('cpu');
+          setCursorIndex(lockedCpuIndex);
         }
       }
     };
@@ -125,13 +151,6 @@ export function SelectCharacterScreen({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   });
-
-  const rosterHeading =
-    step === 'p1'
-      ? 'SELECT YOUR FIGHTER'
-      : step === 'cpu'
-        ? 'SELECT CPU FIGHTER'
-        : 'SELECT FIGHTER';
 
   return (
     <section className="select-screen">
@@ -152,10 +171,7 @@ export function SelectCharacterScreen({
         <button
           type="button"
           className={`hero-corner hero-corner--p1${step === 'p1' ? ' hero-corner--picking' : ''}`}
-          onClick={() => {
-            setStep('p1');
-            setCursorIndex(Math.max(0, ROSTER.findIndex((f) => f.id === playerSkin.id)));
-          }}
+          onClick={goBackToP1}
           title="Click to change Player 1 fighter"
         >
           <strong className="hero-name hero-name--p1">{displayedP1.name}</strong>
@@ -165,7 +181,6 @@ export function SelectCharacterScreen({
               facing={1}
               bgMode="hero"
               animate
-              scale={4}
               className="hero-avatar"
             />
           </div>
@@ -178,13 +193,13 @@ export function SelectCharacterScreen({
         <button
           type="button"
           className={`hero-corner hero-corner--cpu${step === 'cpu' ? ' hero-corner--picking' : ''}`}
-          disabled={displayedCpu === null}
+          disabled={step !== 'ready'}
           onClick={() => {
-            if (displayedCpu === null) return;
+            if (step !== 'ready') return;
             setStep('cpu');
-            setCursorIndex(Math.max(0, ROSTER.findIndex((f) => f.id === cpuSkin.id)));
+            setCursorIndex(lockedCpuIndex);
           }}
-          title={displayedCpu ? 'Click to change CPU fighter' : undefined}
+          title={step === 'ready' ? 'Click to change CPU fighter' : undefined}
         >
           {displayedCpu ? (
             <>
@@ -195,7 +210,6 @@ export function SelectCharacterScreen({
                   facing={-1}
                   bgMode="hero"
                   animate
-                  scale={4}
                   className="hero-avatar"
                 />
               </div>
@@ -209,18 +223,11 @@ export function SelectCharacterScreen({
       {/* 3x2 Fighter Roster Grid */}
       <div className="section-block">
         <div className="section-header">
-          <h2 className={`section-title${step === 'cpu' ? ' section-title--cpu' : ''}`}>
-            {rosterHeading}
+          <h2 className={`section-title${meta.isCpuTitle ? ' section-title--cpu' : ''}`}>
+            {meta.heading}
           </h2>
           {step !== 'p1' ? (
-            <button
-              type="button"
-              className="step-back-btn"
-              onClick={() => {
-                setStep('p1');
-                setCursorIndex(Math.max(0, ROSTER.findIndex((f) => f.id === playerSkin.id)));
-              }}
-            >
+            <button type="button" className="step-back-btn" onClick={goBackToP1}>
               ← CHANGE P1
             </button>
           ) : (
@@ -230,7 +237,7 @@ export function SelectCharacterScreen({
           )}
         </div>
 
-        <div className="roster-grid" role="listbox" aria-label={rosterHeading}>
+        <div className="roster-grid" role="listbox" aria-label={meta.heading}>
           {ROSTER.map((fighter, idx) => {
             const isLockedP1 = step !== 'p1' && fighter.id === playerSkin.id;
             const isLockedCpu = step === 'ready' && fighter.id === cpuSkin.id;
@@ -244,6 +251,7 @@ export function SelectCharacterScreen({
                 key={fighter.id}
                 type="button"
                 role="option"
+                data-keyboard-delegated="true"
                 aria-selected={isCursor || isLockedP1 || isLockedCpu}
                 aria-disabled={isTakenByP1 || undefined}
                 disabled={isTakenByP1}
@@ -260,7 +268,7 @@ export function SelectCharacterScreen({
                 onMouseEnter={() => {
                   if (isTakenByP1) return;
                   setHoveredIndex(idx);
-                  setCursorIndex(idx);
+                  if (step !== 'ready') setCursorIndex(idx);
                 }}
                 onMouseLeave={() => setHoveredIndex(null)}
                 onClick={() => confirmRosterIndex(idx)}
@@ -279,7 +287,6 @@ export function SelectCharacterScreen({
                   facing={1}
                   bgMode="tile"
                   animate={shouldBobInside}
-                  scale={2}
                   className="tile-canvas"
                 />
                 <span className="tile-name">{fighter.name}</span>
@@ -291,6 +298,7 @@ export function SelectCharacterScreen({
 
       <button
         type="button"
+        data-keyboard-delegated="true"
         className={`fight-btn${step === 'ready' ? ' fight-btn--ready' : ''}`}
         onClick={() => {
           if (step === 'ready') {
@@ -300,11 +308,7 @@ export function SelectCharacterScreen({
           }
         }}
       >
-        {step === 'p1'
-          ? 'LOCK P1 FIGHTER →'
-          : step === 'cpu'
-            ? 'LOCK CPU FIGHTER →'
-            : 'FIGHT! →'}
+        {meta.ctaLabel}
       </button>
     </section>
   );

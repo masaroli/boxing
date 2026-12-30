@@ -16,6 +16,7 @@ import {
 } from './matchEngine';
 
 export type AiDifficulty = 'easy' | 'normal' | 'hard';
+export const AI_DIFFICULTIES: readonly AiDifficulty[] = ['easy', 'normal', 'hard'];
 
 const AI_RNG_SEED_SALT = 0x9e3779b9;
 

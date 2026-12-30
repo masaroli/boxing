@@ -11,7 +11,7 @@ import {
   type MatchState,
 } from '../engine/matchEngine';
 import { EMPTY_RING_EFFECTS, ROPE_FLEX_TTL_TICKS, stepRingEffects } from '../ringEffects';
-import { renderMatchToFrame } from './pixelRenderer';
+import { renderMatchToFrame, RING_CROP_MARGIN } from './pixelRenderer';
 
 function diffPixelCount(a: Frame, b: Frame): number {
   let diffs = 0;
@@ -228,6 +228,36 @@ describe('16-bit pixel match renderer', () => {
       });
       expect(regionContainsColor(frame, 30, 30, 170, 130, hex(mc.expectedHex))).toBe(true);
       expect(diffPixelCount(baseFrame, frame)).toBeGreaterThan(200);
+    }
+
+    // Callout triggered right against the top-left rope stays inside the cropped 176x176 ring viewport
+    const cornerFx = stepRingEffects(EMPTY_RING_EFFECTS, [
+      {
+        type: 'streak-milestone',
+        fighter: 'left',
+        streak: 10,
+        label: 'Outclassing!',
+        color: 'red',
+        x: 24,
+        y: 26,
+        tick: 12,
+      },
+    ]);
+    const cornerFrame = new Frame(ARENA_WIDTH, ARENA_HEIGHT);
+    renderMatchToFrame(cornerFrame, state, cornerFx, {
+      leftSkin: ROSTER[0],
+      rightSkin: ROSTER[1],
+    });
+    // Outer cropped margin remains pure intro-blue (#77c2de) with zero clipped starburst overflow
+    for (let y = 0; y < RING_CROP_MARGIN; y++) {
+      for (let x = 0; x < ARENA_WIDTH; x++) {
+        expect(cornerFrame.get(x, y)).toBe(hex('#77c2de'));
+      }
+    }
+    for (let y = 0; y < ARENA_HEIGHT; y++) {
+      for (let x = 0; x < RING_CROP_MARGIN; x++) {
+        expect(cornerFrame.get(x, y)).toBe(hex('#77c2de'));
+      }
     }
   });
 });

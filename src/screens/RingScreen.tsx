@@ -47,10 +47,10 @@ export function RingScreen({
     paused,
   });
 
-  // Pause toggle via Esc or P during live/ready bout
+  // Pause toggle via Esc or P during live/ready bout (ignore OS key-repeat so holding doesn't flicker)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (hud.outcome !== null) return;
+      if (hud.outcome !== null || event.repeat) return;
       if (event.key === 'Escape' || event.code === 'KeyP') {
         event.preventDefault();
         setPaused((prev) => !prev);

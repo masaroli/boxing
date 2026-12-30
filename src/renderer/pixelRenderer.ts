@@ -200,6 +200,7 @@ export function renderMatchToFrame(
       effects.callout.x,
       effects.callout.y - 22,
       progress,
+      RING_CROP_MARGIN,
     );
   }
 }

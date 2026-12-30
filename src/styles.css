@@ -112,28 +112,20 @@ body {
   cursor: pointer;
 }
 
-.hit-menu {
+.hit-menu-layer {
   position: absolute;
-  left: 8%;
-  right: 8%;
-  top: 66.5%;
-  height: 10%;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.hit-menu--options {
-  top: 65%;
-  height: 12.5%;
+  inset: 0;
+  pointer-events: none;
 }
 
 .hit-row {
-  width: 100%;
-  flex: 1;
+  position: absolute;
+  left: 8%;
+  right: 8%;
   background: transparent;
   border: none;
   cursor: pointer;
+  pointer-events: auto;
 }
 
 /* ───────────────────────── SCREEN 2: SELECT CHARACTER ───────────────────────── */
@@ -221,8 +213,8 @@ body {
 }
 
 .hero-avatar {
-  width: 176px !important;
-  height: 176px !important;
+  width: 176px;
+  height: 176px;
 }
 
 .hero-empty {
@@ -370,8 +362,8 @@ body {
 }
 
 .tile-canvas {
-  width: 100% !important;
-  height: auto !important;
+  width: 100%;
+  height: auto;
   aspect-ratio: 1 / 1;
 }
 

@@ -117,12 +117,17 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     expect(saved.playerSkinId).toBe('02');
     expect(saved.cpuSkinId).toBe('06');
 
-    // Reloading restores P1 cursor on RED SPIKE
+    // Reloading restores P1 cursor on RED SPIKE and saved CPU on RONIN after P1 locks in
     unmount();
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /press start/i }));
     fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
     expect(screen.getByRole('option', { name: /red spike/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: /lock p1 fighter/i }));
+    expect(screen.getByRole('option', { name: /ronin/i })).toHaveAttribute(
       'aria-selected',
       'true',
     );
@@ -155,8 +160,10 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     const liveClock = screen.getByTestId('match-clock').textContent!;
     expect(liveClock).not.toBe('1:00');
 
-    // Pause via 'P' freezes the clock
-    fireEvent.keyDown(window, { key: 'p', code: 'KeyP' });
+    // Pause via 'P' freezes the clock; key repeat does NOT flicker Pause off
+    fireEvent.keyDown(window, { key: 'p', code: 'KeyP', repeat: false });
+    expect(screen.getByText(/^PAUSED$/i)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'p', code: 'KeyP', repeat: true });
     expect(screen.getByText(/^PAUSED$/i)).toBeInTheDocument();
     act(() => {
       vi.advanceTimersByTime(3000);
@@ -177,8 +184,11 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     act(() => {
       vi.advanceTimersByTime(63_000);
     });
-    expect(Number(screen.getByTestId('score-right').textContent)).toBeGreaterThan(0);
-    expect(screen.getByRole('status')).toHaveTextContent(/YOU LOSE/i);
+    const finalCpuScore = Number(screen.getByTestId('score-right').textContent);
+    expect(finalCpuScore).toBeGreaterThan(0);
+    const statusOverlay = screen.getByRole('status');
+    expect(statusOverlay).toHaveTextContent(/YOU LOSE/i);
+    expect(statusOverlay).toHaveTextContent(`0 – ${finalCpuScore}`);
 
     // Rematch from post-match overlay resets scores, clock, and READY — FIGHT!
     fireEvent.click(screen.getByRole('button', { name: /^rematch$/i }));
@@ -187,8 +197,11 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
     expect(screen.getByText(/READY — FIGHT!/i)).toBeInTheDocument();
 
-    // Pause -> Main Screen returns to Screen 1 menu
-    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+    // Finish a second bout and verify Main Screen works directly from the post-match overlay
+    act(() => {
+      vi.advanceTimersByTime(63_000);
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(/YOU LOSE/i);
     fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
     expect(screen.getByRole('menuitem', { name: /select character/i })).toBeInTheDocument();
   });

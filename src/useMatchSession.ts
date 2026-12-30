@@ -8,6 +8,8 @@ import {
 } from './engine/aiController';
 import {
   createMatch,
+  IDLE_INPUT,
+  READY_LOCK_TICKS,
   stepMatch,
   TICK_RATE,
   type MatchOutcome,
@@ -20,7 +22,6 @@ import { EMPTY_RING_EFFECTS, stepRingEffects, type RingEffectsState } from './ri
 
 const FIXED_STEP_MS = 1000 / TICK_RATE;
 const MAX_FRAME_DELTA_MS = 100;
-export const READY_LOCK_TICKS = Math.round(TICK_RATE * 1.5); // 1.5s "READY — FIGHT!" pre-round lock
 
 export interface MatchSessionConfig {
   readonly difficulty: AiDifficulty;
@@ -38,11 +39,7 @@ export interface HudSnapshot {
   readonly ready: boolean;
 }
 
-function toHudSnapshot(
-  state: MatchState,
-  effects: RingEffectsState,
-  readyTicksRemaining: number,
-): HudSnapshot {
+function toHudSnapshot(state: MatchState, effects: RingEffectsState): HudSnapshot {
   const showOutcome =
     state.outcome?.reason === 'ko' && effects.hitStopTicks > 0 ? null : state.outcome;
   return {
@@ -53,7 +50,7 @@ function toHudSnapshot(
     callout: effects.callout
       ? { label: effects.callout.label, color: effects.callout.color }
       : null,
-    ready: readyTicksRemaining > 0 && state.status === 'playing',
+    ready: state.readyTicksRemaining > 0 && state.status === 'playing',
   };
 }
 
@@ -93,7 +90,7 @@ export function useMatchSession(config: MatchSessionConfig) {
 
   const matchRef = useRef<MatchState | null>(null);
   if (matchRef.current === null) {
-    matchRef.current = createMatch({ seed: 1 });
+    matchRef.current = createMatch({ seed: 1, readyLockTicks: READY_LOCK_TICKS });
   }
 
   const aiRef = useRef<AiState | null>(null);
@@ -101,13 +98,10 @@ export function useMatchSession(config: MatchSessionConfig) {
     aiRef.current = createAiState(config.difficulty, matchRef.current.seed);
   }
 
-  const readyTicksRef = useRef<number>(READY_LOCK_TICKS);
   const effectsRef = useRef<RingEffectsState>(EMPTY_RING_EFFECTS);
   const hitStopSnapshotRef = useRef<MatchState | null>(null);
   const accumulatorRef = useRef(0);
-  const lastHudRef = useRef<HudSnapshot>(
-    toHudSnapshot(matchRef.current, effectsRef.current, readyTicksRef.current),
-  );
+  const lastHudRef = useRef<HudSnapshot>(toHudSnapshot(matchRef.current, effectsRef.current));
   const keyboardRef = useRef<KeyboardController | null>(null);
 
   const [hud, setHud] = useState<HudSnapshot>(() => lastHudRef.current);
@@ -115,14 +109,13 @@ export function useMatchSession(config: MatchSessionConfig) {
   const rematch = useCallback(() => {
     const currentSeed = matchRef.current?.seed ?? 1;
     const nextSeed = (currentSeed + 1) >>> 0;
-    const fresh = createMatch({ seed: nextSeed });
+    const fresh = createMatch({ seed: nextSeed, readyLockTicks: READY_LOCK_TICKS });
     const freshAi = createAiState(difficultyRef.current, nextSeed);
     const freshEffects = EMPTY_RING_EFFECTS;
-    const freshHud = toHudSnapshot(fresh, freshEffects, READY_LOCK_TICKS);
+    const freshHud = toHudSnapshot(fresh, freshEffects);
 
     matchRef.current = fresh;
     aiRef.current = freshAi;
-    readyTicksRef.current = READY_LOCK_TICKS;
     effectsRef.current = freshEffects;
     hitStopSnapshotRef.current = null;
     accumulatorRef.current = 0;
@@ -136,11 +129,9 @@ export function useMatchSession(config: MatchSessionConfig) {
     }
   }, []);
 
-  // Reset held keys cleanly whenever entering pause so resuming never fires stale punches
+  // Reset held & latched keys on BOTH pause entry AND resume so inputs tapped while paused never fire on resume
   useEffect(() => {
-    if (config.paused) {
-      keyboardRef.current?.reset();
-    }
+    keyboardRef.current?.reset();
   }, [config.paused]);
 
   useEffect(() => {
@@ -169,16 +160,18 @@ export function useMatchSession(config: MatchSessionConfig) {
           const current = matchRef.current;
           const currentAi = aiRef.current;
 
-          if (readyTicksRef.current > 0) {
-            readyTicksRef.current -= 1;
-            // Discard any punch taps pressed during the 1.5s pre-round lock
-            keyboard.readInput();
-          } else if (current && currentAi && current.status === 'playing') {
+          if (current && currentAi && current.status === 'playing') {
             const prevHitStop = effectsRef.current.hitStopTicks;
             const p1Input = keyboard.readInput();
-            const aiStep = computeAiInput(currentAi, current, 'right');
-            aiRef.current = aiStep.nextAiState;
-            const result = stepMatch(current, p1Input, aiStep.input);
+            let result;
+            if (current.readyTicksRemaining > 0) {
+              // Deterministic 1.5s pre-round lock runs through stepMatch; AI stays idle until bell
+              result = stepMatch(current, IDLE_INPUT, IDLE_INPUT);
+            } else {
+              const aiStep = computeAiInput(currentAi, current, 'right');
+              aiRef.current = aiStep.nextAiState;
+              result = stepMatch(current, p1Input, aiStep.input);
+            }
             matchRef.current = result.state;
             effectsRef.current = stepRingEffects(effectsRef.current, result.events, {
               left: { x: result.state.left.x, y: result.state.left.y },
@@ -212,7 +205,7 @@ export function useMatchSession(config: MatchSessionConfig) {
           renderMatchRing(ctx, visualState, effectsRef.current, skinsRef.current);
         }
 
-        const nextHud = toHudSnapshot(current, effectsRef.current, readyTicksRef.current);
+        const nextHud = toHudSnapshot(current, effectsRef.current);
         if (!isSameHud(lastHudRef.current, nextHud)) {
           lastHudRef.current = nextHud;
           setHud(nextHud);

@@ -166,6 +166,7 @@ export function drawBatmanCallout(
   targetX: number,
   targetY: number,
   progress: number,
+  viewportMargin = 0,
 ): void {
   const popScale =
     progress < 0.14
@@ -177,8 +178,13 @@ export function drawBatmanCallout(
   const halfW = Math.floor(sprite.w / 2);
   const halfH = Math.floor(sprite.h / 2);
 
-  const cx = Math.max(halfW, Math.min(ARENA_WIDTH - halfW - 1, Math.round(targetX)));
-  const cy = Math.max(halfH, Math.min(ARENA_HEIGHT - halfH - 1, Math.round(targetY)));
+  const minX = viewportMargin + halfW;
+  const maxX = ARENA_WIDTH - viewportMargin - halfW - 1;
+  const minY = viewportMargin + halfH;
+  const maxY = ARENA_HEIGHT - viewportMargin - halfH - 1;
+
+  const cx = minX <= maxX ? Math.max(minX, Math.min(maxX, Math.round(targetX))) : Math.floor(ARENA_WIDTH / 2);
+  const cy = minY <= maxY ? Math.max(minY, Math.min(maxY, Math.round(targetY))) : Math.floor(ARENA_HEIGHT / 2);
 
   frame.blit(sprite, cx - halfW, cy - halfH);
 }
