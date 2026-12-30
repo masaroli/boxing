@@ -105,15 +105,23 @@ function drawRopes(ctx: CanvasRenderingContext2D, effects: RingEffectsState): vo
   ctx.lineWidth = 3;
   ctx.strokeRect(left, top, ringWidth, ringHeight);
 
-  if (effects.leftRopeFlexTicks > 0) {
-    const bow = Math.ceil((effects.leftRopeFlexTicks / ROPE_FLEX_TTL_TICKS) * 4);
-    ctx.fillStyle = '#fde047';
+  const { ropeFlexTicks } = effects;
+  ctx.fillStyle = '#fde047';
+  if (ropeFlexTicks.left > 0) {
+    const bow = Math.ceil((ropeFlexTicks.left / ROPE_FLEX_TTL_TICKS) * 4);
     ctx.fillRect(left - bow - 1, top + 4, 3, ringHeight - 8);
   }
-  if (effects.rightRopeFlexTicks > 0) {
-    const bow = Math.ceil((effects.rightRopeFlexTicks / ROPE_FLEX_TTL_TICKS) * 4);
-    ctx.fillStyle = '#fde047';
+  if (ropeFlexTicks.right > 0) {
+    const bow = Math.ceil((ropeFlexTicks.right / ROPE_FLEX_TTL_TICKS) * 4);
     ctx.fillRect(right + bow - 2, top + 4, 3, ringHeight - 8);
+  }
+  if (ropeFlexTicks.top > 0) {
+    const bow = Math.ceil((ropeFlexTicks.top / ROPE_FLEX_TTL_TICKS) * 4);
+    ctx.fillRect(left + 4, top - bow - 1, ringWidth - 8, 3);
+  }
+  if (ropeFlexTicks.bottom > 0) {
+    const bow = Math.ceil((ropeFlexTicks.bottom / ROPE_FLEX_TTL_TICKS) * 4);
+    ctx.fillRect(left + 4, bottom + bow - 2, ringWidth - 8, 3);
   }
 }
 

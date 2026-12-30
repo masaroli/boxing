@@ -41,13 +41,18 @@ export const JAB_MAX_RANGE = 38;
 export const GLOVE_BLOCK_TOLERANCE_Y = 4.5;
 const HEAD_HIT_TOLERANCE_Y = 11;
 
-const JAB_KNOCKBACK = 6;
-const POWER_KNOCKBACK = 10;
+const KNOCKBACK_SLIDE_TICKS = 4;
+const JAB_KNOCKBACK_VX = 1.5; // 6px over 4 ticks
+const JAB_KNOCKBACK_VY = 1.0; // 4px over 4 ticks
+const POWER_KNOCKBACK_VX = 2.5; // 10px over 4 ticks
+const POWER_KNOCKBACK_VY = 1.75; // 7px over 4 ticks
 const JAB_HIT_STUN_TICKS = 7;
 const POWER_HIT_STUN_TICKS = 11;
-const ROPE_REBOUND_DISTANCE = 8;
+const ROPE_REBOUND_DISTANCE = 4;
 const ROPE_REBOUND_STUN_TICKS = 4;
 const ROPE_STUNLOCK_GUARD_TICKS = 20;
+
+export type RopeWall = 'left' | 'right' | 'top' | 'bottom';
 
 export type AxisInput = -1 | 0 | 1;
 export type FighterSide = 'left' | 'right';
@@ -91,6 +96,12 @@ export interface ActivePunch {
   readonly contactReach: number | null;
 }
 
+export interface ActiveKnockback {
+  readonly vx: number;
+  readonly vy: number;
+  readonly ticksRemaining: number;
+}
+
 export interface FighterState {
   readonly side: FighterSide;
   readonly x: number;
@@ -102,6 +113,7 @@ export interface FighterState {
   readonly prevPunchPressed: boolean;
   readonly hitStunTicks: number;
   readonly stunlockGuardTicks: number;
+  readonly knockback: ActiveKnockback | null;
 }
 
 export type MatchOutcome =
@@ -133,7 +145,7 @@ export type MatchEvent =
   | {
       readonly type: 'rope-bounce';
       readonly fighter: FighterSide;
-      readonly wall: 'left' | 'right';
+      readonly wall: RopeWall;
       readonly tick: number;
     }
   | ({
@@ -276,6 +288,7 @@ export function createMatch(options?: { seed?: number }): MatchState {
       prevPunchPressed: false,
       hitStunTicks: 0,
       stunlockGuardTicks: 0,
+      knockback: null,
     },
     right: {
       side: 'right',
@@ -288,6 +301,7 @@ export function createMatch(options?: { seed?: number }): MatchState {
       prevPunchPressed: false,
       hitStunTicks: 0,
       stunlockGuardTicks: 0,
+      knockback: null,
     },
   };
 }
@@ -515,62 +529,117 @@ function evaluateAttackAgainstSnapshot(
   };
 }
 
+function applyKnockbackStep(
+  fighter: FighterState,
+  opponent: FighterState,
+  tick: number,
+  events: MatchEvent[],
+): { fighter: FighterState; opponentX: number } {
+  const kb = fighter.knockback;
+  if (kb === null) {
+    return { fighter, opponentX: opponent.x };
+  }
+
+  const rawX = fighter.x + kb.vx;
+  const rawY = fighter.y + kb.vy;
+
+  const hitRightRope = kb.vx > 0 && rawX >= PLAYABLE_BOUNDS.maxX;
+  const hitLeftRope = kb.vx < 0 && rawX <= PLAYABLE_BOUNDS.minX;
+  const hitTopRope = kb.vy < 0 && rawY <= PLAYABLE_BOUNDS.minY;
+  const hitBottomRope = kb.vy > 0 && rawY >= PLAYABLE_BOUNDS.maxY;
+
+  let nextX = clamp(rawX, PLAYABLE_BOUNDS.minX, PLAYABLE_BOUNDS.maxX);
+  let nextY = clamp(rawY, PLAYABLE_BOUNDS.minY, PLAYABLE_BOUNDS.maxY);
+  let nextVx = kb.vx;
+  let nextVy = kb.vy;
+  let nextOpponentX = opponent.x;
+  let nextHitStunTicks = fighter.hitStunTicks;
+  let nextStunlockGuardTicks = fighter.stunlockGuardTicks;
+
+  if (hitRightRope || hitLeftRope) {
+    const wall: RopeWall = hitRightRope ? 'right' : 'left';
+    events.push({ type: 'rope-bounce', fighter: fighter.side, wall, tick });
+
+    nextX = hitRightRope
+      ? PLAYABLE_BOUNDS.maxX - ROPE_REBOUND_DISTANCE
+      : PLAYABLE_BOUNDS.minX + ROPE_REBOUND_DISTANCE;
+    nextVx = 0;
+
+    if (hitRightRope && nextX - nextOpponentX < MIN_FIGHTER_SEPARATION) {
+      nextOpponentX = clampSeparatedX('left', nextX - MIN_FIGHTER_SEPARATION);
+    } else if (hitLeftRope && nextOpponentX - nextX < MIN_FIGHTER_SEPARATION) {
+      nextOpponentX = clampSeparatedX('right', nextX + MIN_FIGHTER_SEPARATION);
+    }
+
+    nextHitStunTicks =
+      fighter.stunlockGuardTicks > 0 ? 0 : Math.min(nextHitStunTicks, ROPE_REBOUND_STUN_TICKS);
+    nextStunlockGuardTicks = ROPE_STUNLOCK_GUARD_TICKS;
+  }
+
+  if (hitTopRope || hitBottomRope) {
+    const wall: RopeWall = hitTopRope ? 'top' : 'bottom';
+    events.push({ type: 'rope-bounce', fighter: fighter.side, wall, tick });
+    nextY = hitTopRope ? PLAYABLE_BOUNDS.minY : PLAYABLE_BOUNDS.maxY;
+    nextVy = 0;
+  }
+
+  const remaining = kb.ticksRemaining - 1;
+  const nextKnockback: ActiveKnockback | null =
+    remaining > 0 && (nextVx !== 0 || nextVy !== 0)
+      ? { vx: nextVx, vy: nextVy, ticksRemaining: remaining }
+      : null;
+
+  return {
+    fighter: {
+      ...fighter,
+      x: nextX,
+      y: nextY,
+      hitStunTicks: nextHitStunTicks,
+      stunlockGuardTicks: nextStunlockGuardTicks,
+      knockback: nextKnockback,
+    },
+    opponentX: nextOpponentX,
+  };
+}
+
 function applyKnockbackAndStun(
   attacker: FighterState,
   defender: FighterState,
+  arm: Arm,
   kind: 'jab' | 'power',
   tick: number,
   events: MatchEvent[],
 ): { attackerX: number; defender: FighterState } {
   const facing = attacker.side === 'left' ? 1 : -1;
-  const knockback = kind === 'power' ? POWER_KNOCKBACK : JAB_KNOCKBACK;
-  const rawDefenderX = defender.x + facing * knockback;
-  const hitRightRope = facing > 0 && rawDefenderX >= PLAYABLE_BOUNDS.maxX;
-  const hitLeftRope = facing < 0 && rawDefenderX <= PLAYABLE_BOUNDS.minX;
+  const arms = getArmOrientation(attacker.side);
+  // Top arm (thrown from below) knocks defender back & UP (-1); bottom arm (from above) knocks back & DOWN (+1)
+  const verticalDir = arm === arms.top ? -1 : 1;
 
-  let nextAttackerX = attacker.x;
-  let nextDefenderX: number;
-  let nextHitStunTicks: number;
-  let nextStunlockGuardTicks = defender.stunlockGuardTicks;
+  const vx = facing * (kind === 'power' ? POWER_KNOCKBACK_VX : JAB_KNOCKBACK_VX);
+  const vy = verticalDir * (kind === 'power' ? POWER_KNOCKBACK_VY : JAB_KNOCKBACK_VY);
 
-  if (hitRightRope || hitLeftRope) {
-    const wall = hitRightRope ? 'right' : 'left';
-    events.push({ type: 'rope-bounce', fighter: defender.side, wall, tick });
-
-    nextDefenderX = hitRightRope
-      ? PLAYABLE_BOUNDS.maxX - ROPE_REBOUND_DISTANCE
-      : PLAYABLE_BOUNDS.minX + ROPE_REBOUND_DISTANCE;
-
-    if (hitRightRope && nextDefenderX - nextAttackerX < MIN_FIGHTER_SEPARATION) {
-      nextAttackerX = clampSeparatedX('left', nextDefenderX - MIN_FIGHTER_SEPARATION);
-    } else if (hitLeftRope && nextAttackerX - nextDefenderX < MIN_FIGHTER_SEPARATION) {
-      nextAttackerX = clampSeparatedX('right', nextDefenderX + MIN_FIGHTER_SEPARATION);
-    }
-
-    nextHitStunTicks = defender.stunlockGuardTicks > 0 ? 0 : ROPE_REBOUND_STUN_TICKS;
-    nextStunlockGuardTicks = ROPE_STUNLOCK_GUARD_TICKS;
-  } else {
-    nextDefenderX = clamp(rawDefenderX, PLAYABLE_BOUNDS.minX, PLAYABLE_BOUNDS.maxX);
-    nextHitStunTicks =
-      defender.stunlockGuardTicks > 0
-        ? 0
-        : kind === 'power'
-          ? POWER_HIT_STUN_TICKS
-          : JAB_HIT_STUN_TICKS;
-  }
+  const initialHitStun =
+    defender.stunlockGuardTicks > 0
+      ? 0
+      : kind === 'power'
+        ? POWER_HIT_STUN_TICKS
+        : JAB_HIT_STUN_TICKS;
 
   const nextDefenderPunch =
-    nextHitStunTicks > 0 && defender.punch?.phase === 'windup' ? null : defender.punch;
+    initialHitStun > 0 && defender.punch?.phase === 'windup' ? null : defender.punch;
 
+  const stunnedDefender: FighterState = {
+    ...defender,
+    punch: nextDefenderPunch,
+    hitStunTicks: initialHitStun,
+    knockback: { vx, vy, ticksRemaining: KNOCKBACK_SLIDE_TICKS },
+  };
+
+  // Apply the first tick of directional knockback immediately on the impact frame
+  const stepped = applyKnockbackStep(stunnedDefender, attacker, tick, events);
   return {
-    attackerX: nextAttackerX,
-    defender: {
-      ...defender,
-      x: nextDefenderX,
-      punch: nextDefenderPunch,
-      hitStunTicks: nextHitStunTicks,
-      stunlockGuardTicks: nextStunlockGuardTicks,
-    },
+    attackerX: stepped.opponentX,
+    defender: stepped.fighter,
   };
 }
 
@@ -699,14 +768,14 @@ function resolveSimultaneousAttacks(
     }
   }
 
-  // Apply knockback & hit-stun from each landed hit
+  // Apply directional knockback & hit-stun from each landed hit
   if (leftLanded) {
-    const knocked = applyKnockbackAndStun(left, right, leftEval.kind, tick, events);
+    const knocked = applyKnockbackAndStun(left, right, leftEval.arm, leftEval.kind, tick, events);
     left = { ...left, x: knocked.attackerX };
     right = knocked.defender;
   }
   if (rightLanded) {
-    const knocked = applyKnockbackAndStun(right, left, rightEval.kind, tick, events);
+    const knocked = applyKnockbackAndStun(right, left, rightEval.arm, rightEval.kind, tick, events);
     right = { ...right, x: knocked.attackerX };
     left = knocked.defender;
   }
@@ -758,8 +827,16 @@ export function stepMatch(
   const nextTick = state.tick + 1;
   const nextTicksRemaining = Math.max(0, state.ticksRemaining - 1);
 
-  const timedLeft = tickFighterTimers(state.left);
-  const timedRight = tickFighterTimers(state.right);
+  let timedLeft = tickFighterTimers(state.left);
+  let timedRight = tickFighterTimers(state.right);
+
+  const leftSlide = applyKnockbackStep(timedLeft, timedRight, nextTick, events);
+  timedLeft = leftSlide.fighter;
+  timedRight = { ...timedRight, x: leftSlide.opponentX };
+
+  const rightSlide = applyKnockbackStep(timedRight, timedLeft, nextTick, events);
+  timedRight = rightSlide.fighter;
+  timedLeft = { ...timedLeft, x: rightSlide.opponentX };
 
   const movedLeft = moveFighter(timedLeft, leftInput);
   const movedRight = moveFighter(timedRight, rightInput);
