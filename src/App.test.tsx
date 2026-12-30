@@ -18,7 +18,7 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-describe('App playable ring with classic combat and hit-streak callouts', () => {
+describe('App playable solo bout against 3-tier AI', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createMockCanvasContext());
@@ -29,7 +29,7 @@ describe('App playable ring with classic combat and hit-streak callouts', () => 
     vi.restoreAllMocks();
   });
 
-  it('blocks straight-ahead punches into the opponent guard and scores clean angled punches up to 50pt KO', () => {
+  it('renders an integer-scaled ring canvas, 0-0 scores, 1:00 clock, and Easy/Normal/Hard AI selector', () => {
     render(<App />);
 
     const canvas = screen.getByTestId('ring-canvas') as HTMLCanvasElement;
@@ -46,69 +46,54 @@ describe('App playable ring with classic combat and hit-streak callouts', () => 
     expect(screen.getByTestId('score-right')).toHaveTextContent('0');
     expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
 
-    // Walk straight into range (dy = 0) and punch -> passively blocked by opponent's resting gloves
-    fireEvent.keyDown(window, { code: 'ArrowRight' });
+    const easyBtn = screen.getByRole('button', { name: 'Easy' });
+    const normalBtn = screen.getByRole('button', { name: 'Normal' });
+    const hardBtn = screen.getByRole('button', { name: 'Hard' });
+    expect(normalBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(easyBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(hardBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Switching difficulty resets the bout and updates active tier
     act(() => {
-      vi.advanceTimersByTime(650);
+      vi.advanceTimersByTime(2500);
     });
-    fireEvent.keyUp(window, { code: 'ArrowRight' });
+    expect(screen.getByTestId('match-clock')).not.toHaveTextContent('1:00');
 
-    fireEvent.keyDown(window, { code: 'Space' });
-    fireEvent.keyUp(window, { code: 'Space' });
-    act(() => {
-      vi.advanceTimersByTime(360);
-    });
-    expect(screen.getByTestId('score-left')).toHaveTextContent('0');
-
-    // Weave slightly up around the guard so punches slip through cleanly
-    fireEvent.keyDown(window, { code: 'ArrowUp' });
-    act(() => {
-      vi.advanceTimersByTime(110);
-    });
-    fireEvent.keyUp(window, { code: 'ArrowUp' });
-
-    // Hold ArrowRight while firing Space so attacker follows knockback to 50-point KO
-    let sawFlurryCallout = false;
-    fireEvent.keyDown(window, { code: 'ArrowRight' });
-    for (let i = 0; i < 40; i++) {
-      fireEvent.keyDown(window, { code: 'Space' });
-      fireEvent.keyUp(window, { code: 'Space' });
-      act(() => {
-        vi.advanceTimersByTime(360);
-      });
-      const callout = screen.queryByTestId('streak-callout');
-      if (callout?.textContent === 'Flurry!') {
-        sawFlurryCallout = true;
-      }
-    }
-    fireEvent.keyUp(window, { code: 'ArrowRight' });
-
-    expect(sawFlurryCallout).toBe(true);
-    expect(screen.getByTestId('score-left')).toHaveTextContent('50');
-    expect(screen.getByRole('status')).toHaveTextContent(/K\.O\./i);
-
-    // Play Again resets scores and clock cleanly
-    fireEvent.click(screen.getByRole('button', { name: /play again/i }));
+    fireEvent.click(hardBtn);
+    expect(hardBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(normalBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
     expect(screen.getByTestId('score-left')).toHaveTextContent('0');
     expect(screen.getByTestId('score-right')).toHaveTextContent('0');
-    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
   });
 
-  it('ends as a draw when the 1:00 clock expires at 0-0', () => {
+  it('completes a full solo bout against active AI across difficulties and resets cleanly on Play Again', () => {
     render(<App />);
+
+    // Switch to Hard AI and let AI defeat an idle player
+    fireEvent.click(screen.getByRole('button', { name: 'Hard' }));
 
     act(() => {
       vi.advanceTimersByTime(61_000);
     });
 
-    expect(screen.getByTestId('match-clock')).toHaveTextContent('0:00');
-    expect(screen.getByRole('status')).toHaveTextContent(/draw/i);
+    expect(Number(screen.getByTestId('score-right').textContent)).toBeGreaterThan(0);
+    expect(screen.getByRole('status')).toHaveTextContent(/YOU LOSE/i);
+
+    // Play Again starts a fresh bout on Hard
+    fireEvent.click(screen.getByRole('button', { name: /play again/i }));
+    expect(screen.getByTestId('score-left')).toHaveTextContent('0');
+    expect(screen.getByTestId('score-right')).toHaveTextContent('0');
+    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
+    expect(screen.getByRole('button', { name: 'Hard' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('supports WASD movement and J / Enter punch keys to land angled 1-point long jabs', () => {
+  it('lets the player fight back with WASD/Arrows and Space/J/Enter against Easy AI and score hits', () => {
     render(<App />);
 
-    // Angle slightly up around opponent's guard and move into long jab range
+    fireEvent.click(screen.getByRole('button', { name: 'Easy' }));
+
+    // Angle slightly up and press forward while firing punches
     fireEvent.keyDown(window, { code: 'KeyW' });
     act(() => {
       vi.advanceTimersByTime(110);
@@ -116,32 +101,16 @@ describe('App playable ring with classic combat and hit-streak callouts', () => 
     fireEvent.keyUp(window, { code: 'KeyW' });
 
     fireEvent.keyDown(window, { code: 'KeyD' });
-    act(() => {
-      vi.advanceTimersByTime(560);
-    });
+    for (let i = 0; i < 20; i++) {
+      const punchKey = i % 3 === 0 ? 'Space' : i % 3 === 1 ? 'KeyJ' : 'Enter';
+      fireEvent.keyDown(window, { code: punchKey });
+      fireEvent.keyUp(window, { code: punchKey });
+      act(() => {
+        vi.advanceTimersByTime(320);
+      });
+    }
     fireEvent.keyUp(window, { code: 'KeyD' });
 
-    // Fast tap KeyJ -> 1pt jab (knocks defender back 6px)
-    fireEvent.keyDown(window, { code: 'KeyJ' });
-    fireEvent.keyUp(window, { code: 'KeyJ' });
-    act(() => {
-      vi.advanceTimersByTime(360);
-    });
-    expect(screen.getByTestId('score-left')).toHaveTextContent('1');
-
-    // Step slightly forward to close knockback and tap Enter -> 2nd jab
-    fireEvent.keyDown(window, { code: 'KeyD' });
-    act(() => {
-      vi.advanceTimersByTime(80);
-    });
-    fireEvent.keyUp(window, { code: 'KeyD' });
-
-    fireEvent.keyDown(window, { code: 'Enter' });
-    fireEvent.keyUp(window, { code: 'Enter' });
-    act(() => {
-      vi.advanceTimersByTime(360);
-    });
-
-    expect(screen.getByTestId('score-left')).toHaveTextContent('2');
+    expect(Number(screen.getByTestId('score-left').textContent)).toBeGreaterThan(0);
   });
 });

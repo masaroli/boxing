@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  computeAiInput,
+  createAiState,
+  type AiDifficulty,
+  type AiState,
+} from './engine/aiController';
+import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
   createMatch,
-  IDLE_INPUT,
   stepMatch,
   TICK_RATE,
   type MatchOutcome,
@@ -16,6 +21,7 @@ import { EMPTY_RING_EFFECTS, stepRingEffects, type RingEffectsState } from './ri
 
 const FIXED_STEP_MS = 1000 / TICK_RATE;
 const MAX_FRAME_DELTA_MS = 100;
+const INITIAL_DIFFICULTY: AiDifficulty = 'normal';
 
 export interface HudSnapshot {
   readonly leftScore: number;
@@ -58,7 +64,7 @@ function isSameHud(a: HudSnapshot, b: HudSnapshot): boolean {
 
 function computeIntegerScale(): number {
   const maxWidth = Math.max(ARENA_WIDTH, window.innerWidth - 48);
-  const maxHeight = Math.max(ARENA_HEIGHT, window.innerHeight - 200);
+  const maxHeight = Math.max(ARENA_HEIGHT, window.innerHeight - 230);
   const scaleX = Math.floor(maxWidth / ARENA_WIDTH);
   const scaleY = Math.floor(maxHeight / ARENA_HEIGHT);
   return Math.max(1, Math.min(3, scaleX, scaleY));
@@ -71,25 +77,37 @@ export function useMatchSession() {
     matchRef.current = createMatch({ seed: 1 });
   }
 
+  const aiRef = useRef<AiState | null>(null);
+  if (aiRef.current === null) {
+    aiRef.current = createAiState(INITIAL_DIFFICULTY, matchRef.current.seed);
+  }
+
+  const difficultyRef = useRef<AiDifficulty>(INITIAL_DIFFICULTY);
   const effectsRef = useRef<RingEffectsState>(EMPTY_RING_EFFECTS);
   const accumulatorRef = useRef(0);
   const lastHudRef = useRef<HudSnapshot>(toHudSnapshot(matchRef.current, effectsRef.current));
   const keyboardRef = useRef<KeyboardController | null>(null);
 
+  const [difficulty, setDifficultyState] = useState<AiDifficulty>(INITIAL_DIFFICULTY);
   const [hud, setHud] = useState<HudSnapshot>(() => lastHudRef.current);
   const [integerScale, setIntegerScale] = useState<number>(() => computeIntegerScale());
 
-  const resetMatch = useCallback(() => {
+  const startFreshMatch = useCallback((nextDifficulty: AiDifficulty) => {
     const currentSeed = matchRef.current?.seed ?? 1;
-    const fresh = createMatch({ seed: (currentSeed + 1) >>> 0 });
+    const nextSeed = (currentSeed + 1) >>> 0;
+    const fresh = createMatch({ seed: nextSeed });
+    const freshAi = createAiState(nextDifficulty, nextSeed);
     const freshEffects = EMPTY_RING_EFFECTS;
     const freshHud = toHudSnapshot(fresh, freshEffects);
 
+    difficultyRef.current = nextDifficulty;
     matchRef.current = fresh;
+    aiRef.current = freshAi;
     effectsRef.current = freshEffects;
     accumulatorRef.current = 0;
     lastHudRef.current = freshHud;
     keyboardRef.current?.reset();
+    setDifficultyState(nextDifficulty);
     setHud(freshHud);
 
     const ctx = canvasRef.current?.getContext('2d');
@@ -97,6 +115,17 @@ export function useMatchSession() {
       renderPlaceholderRing(ctx, fresh, freshEffects);
     }
   }, []);
+
+  const resetMatch = useCallback(() => {
+    startFreshMatch(difficultyRef.current);
+  }, [startFreshMatch]);
+
+  const setDifficulty = useCallback(
+    (nextDifficulty: AiDifficulty) => {
+      startFreshMatch(nextDifficulty);
+    },
+    [startFreshMatch],
+  );
 
   useEffect(() => {
     const onResize = () => setIntegerScale(computeIntegerScale());
@@ -126,9 +155,12 @@ export function useMatchSession() {
 
       while (accumulatorRef.current >= FIXED_STEP_MS) {
         const current = matchRef.current;
-        if (current && current.status === 'playing') {
+        const currentAi = aiRef.current;
+        if (current && currentAi && current.status === 'playing') {
           const p1Input = keyboard.readInput();
-          const result = stepMatch(current, p1Input, IDLE_INPUT);
+          const aiStep = computeAiInput(currentAi, current, 'right');
+          aiRef.current = aiStep.nextAiState;
+          const result = stepMatch(current, p1Input, aiStep.input);
           matchRef.current = result.state;
           effectsRef.current = stepRingEffects(effectsRef.current, result.events);
         } else {
@@ -164,8 +196,10 @@ export function useMatchSession() {
 
   return {
     canvasRef,
+    difficulty,
     hud,
     integerScale,
     resetMatch,
+    setDifficulty,
   };
 }

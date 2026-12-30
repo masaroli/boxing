@@ -1,5 +1,12 @@
+import type { AiDifficulty } from './engine/aiController';
 import { ARENA_HEIGHT, ARENA_WIDTH, type MatchOutcome } from './engine/matchEngine';
 import { useMatchSession } from './useMatchSession';
+
+const DIFFICULTIES: readonly { readonly id: AiDifficulty; readonly label: string }[] = [
+  { id: 'easy', label: 'Easy' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'hard', label: 'Hard' },
+];
 
 function formatClock(totalSeconds: number): string {
   const clamped = Math.max(0, totalSeconds);
@@ -17,12 +24,32 @@ function formatOutcome(outcome: MatchOutcome): string {
 }
 
 export function App() {
-  const { canvasRef, hud, integerScale, resetMatch } = useMatchSession();
+  const { canvasRef, difficulty, hud, integerScale, resetMatch, setDifficulty } = useMatchSession();
   const displayWidth = ARENA_WIDTH * integerScale;
   const displayHeight = ARENA_HEIGHT * integerScale;
 
   return (
     <main className="arcade-shell">
+      <div className="difficulty-bar" role="group" aria-label="AI Difficulty" style={{ width: displayWidth }}>
+        <span className="difficulty-label">CPU AI:</span>
+        <div className="difficulty-buttons">
+          {DIFFICULTIES.map((tier) => (
+            <button
+              key={tier.id}
+              type="button"
+              className={`difficulty-button${difficulty === tier.id ? ' difficulty-button--active' : ''}`}
+              aria-pressed={difficulty === tier.id}
+              onClick={(event) => {
+                event.currentTarget.blur();
+                setDifficulty(tier.id);
+              }}
+            >
+              {tier.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <header className="hud" style={{ width: displayWidth }}>
         <div className="hud-score">
           <span className="hud-label">P1</span>
