@@ -136,11 +136,11 @@ export class Frame {
   }
 
   /** Blit to a 2D canvas context at 1:1 (CSS handles nearest-neighbor integer upscale). */
-  present(ctx: CanvasRenderingContext2D): void {
+  present(ctx: CanvasRenderingContext2D, dx = 0, dy = 0): void {
     if (typeof ImageData === 'undefined' || typeof ctx.putImageData !== 'function') return;
     const copy = new Uint8ClampedArray(this.data.byteLength);
     copy.set(new Uint8Array(this.data.buffer, this.data.byteOffset, this.data.byteLength));
     const img = new ImageData(copy, this.w, this.h);
-    ctx.putImageData(img, 0, 0);
+    ctx.putImageData(img, dx, dy);
   }
 }

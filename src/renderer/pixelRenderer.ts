@@ -204,9 +204,12 @@ export function renderMatchToFrame(
   }
 }
 
+export const RING_CROP_MARGIN = 12;
+export const RING_VIEW_SIZE = ARENA_WIDTH - RING_CROP_MARGIN * 2;
+
 const pooledFrame = new Frame(ARENA_WIDTH, ARENA_HEIGHT);
 
-/** Render the current match state onto a 2D canvas context with nearest-neighbor scaling. */
+/** Render the current match state onto a 2D canvas context with tight apron crop and nearest-neighbor scaling. */
 export function renderMatchRing(
   ctx: CanvasRenderingContext2D,
   state: MatchState,
@@ -215,5 +218,5 @@ export function renderMatchRing(
 ): void {
   ctx.imageSmoothingEnabled = false;
   renderMatchToFrame(pooledFrame, state, effects, options);
-  pooledFrame.present(ctx);
+  pooledFrame.present(ctx, -RING_CROP_MARGIN, -RING_CROP_MARGIN);
 }

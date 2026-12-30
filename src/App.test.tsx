@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { ARENA_HEIGHT, ARENA_WIDTH } from './engine/matchEngine';
+import { RING_VIEW_SIZE } from './renderer/pixelRenderer';
+import { PREFERENCES_STORAGE_KEY } from './storage/preferences';
 
 function createMockCanvasContext(): CanvasRenderingContext2D {
   return {
@@ -19,8 +20,32 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-describe('App playable solo bout against 3-tier AI', () => {
+/** Helper: navigate from Screen 1 -> Screen 2 -> lock P1 & CPU -> Screen 3 Ring. */
+function navigateToRing(options?: { difficulty?: 'easy' | 'normal' | 'hard' }) {
+  // Screen 1: unlock from PRESS START
+  fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+
+  if (options?.difficulty && options.difficulty !== 'normal') {
+    fireEvent.click(screen.getByRole('menuitem', { name: /options/i }));
+    // Cycle from normal -> hard -> easy as needed
+    const clicks = options.difficulty === 'hard' ? 1 : 2;
+    for (let i = 0; i < clicks; i++) {
+      fireEvent.click(screen.getByRole('menuitem', { name: /difficulty/i }));
+    }
+    fireEvent.click(screen.getByRole('menuitem', { name: /back/i }));
+  }
+
+  fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+
+  // Screen 2: lock default P1, then lock contrasting CPU, then launch Ring
+  fireEvent.click(screen.getByRole('button', { name: /lock p1 fighter/i }));
+  fireEvent.click(screen.getByRole('button', { name: /lock cpu fighter/i }));
+  fireEvent.click(screen.getByRole('button', { name: /fight!/i }));
+}
+
+describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     vi.useFakeTimers();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createMockCanvasContext());
   });
@@ -30,80 +55,153 @@ describe('App playable solo bout against 3-tier AI', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders an integer-scaled ring canvas, 0-0 scores, 1:00 clock, and Easy/Normal/Hard AI selector without resetting on clicking the active tier', () => {
+  it('Screen 1: opens on PRESS START, unlocks menu/sound icon, persists Options (audio + difficulty) to localStorage', () => {
+    const { unmount } = render(<App />);
+
+    expect(screen.getByRole('button', { name: /press start/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /mute sound/i })).not.toBeInTheDocument();
+
+    // Unlock via Enter key
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(screen.getByRole('button', { name: /mute sound/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /select character/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /options/i })).toBeInTheDocument();
+
+    // Enter Options, toggle Audio OFF, cycle Difficulty to HARD
+    fireEvent.click(screen.getByRole('menuitem', { name: /options/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /audio on/i }));
+    expect(screen.getByRole('menuitem', { name: /audio off/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: /difficulty normal/i }));
+    expect(screen.getByRole('menuitem', { name: /difficulty hard/i })).toBeInTheDocument();
+
+    // Verify localStorage saved and restores on reload
+    const saved = JSON.parse(window.localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}');
+    expect(saved.muted).toBe(true);
+    expect(saved.difficulty).toBe('hard');
+
+    unmount();
     render(<App />);
-
-    const canvas = screen.getByTestId('ring-canvas') as HTMLCanvasElement;
-    expect(canvas.width).toBe(ARENA_WIDTH);
-    expect(canvas.height).toBe(ARENA_HEIGHT);
-
-    const cssWidth = parseInt(canvas.style.width, 10);
-    const cssHeight = parseInt(canvas.style.height, 10);
-    expect(cssWidth % ARENA_WIDTH).toBe(0);
-    expect(cssHeight % ARENA_HEIGHT).toBe(0);
-    expect(cssWidth / ARENA_WIDTH).toBe(cssHeight / ARENA_HEIGHT);
-
-    expect(screen.getByTestId('score-left')).toHaveTextContent('0');
-    expect(screen.getByTestId('score-right')).toHaveTextContent('0');
-    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
-
-    const easyBtn = screen.getByRole('button', { name: 'Easy' });
-    const normalBtn = screen.getByRole('button', { name: 'Normal' });
-    const hardBtn = screen.getByRole('button', { name: 'Hard' });
-    expect(normalBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(easyBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(hardBtn).toHaveAttribute('aria-pressed', 'false');
-
-    act(() => {
-      vi.advanceTimersByTime(2500);
-    });
-    const elapsedClock = screen.getByTestId('match-clock').textContent;
-    expect(elapsedClock).not.toBe('1:00');
-
-    // Clicking the already-active Normal button during a live bout does NOT wipe match progress
-    fireEvent.click(normalBtn);
-    expect(screen.getByTestId('match-clock')).toHaveTextContent(elapsedClock!);
-
-    // Switching to Hard starts a fresh bout on Hard
-    fireEvent.click(hardBtn);
-    expect(hardBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(normalBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
-    expect(screen.getByTestId('score-left')).toHaveTextContent('0');
-    expect(screen.getByTestId('score-right')).toHaveTextContent('0');
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    expect(screen.getByRole('button', { name: /unmute sound/i })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('menuitem', { name: /options/i }));
+    expect(screen.getByRole('menuitem', { name: /difficulty hard/i })).toBeInTheDocument();
   });
 
-  it.each(['Easy', 'Normal', 'Hard'] as const)(
-    'completes a full solo bout against %s AI and resets cleanly on Play Again',
-    (tierLabel) => {
-      render(<App />);
+  it('Screen 2: displays 6 boxers, enforces two-step P1 -> CPU distinct selection, supports arrow keys, and restores persisted skins', () => {
+    const { unmount } = render(<App />);
 
-      fireEvent.click(screen.getByRole('button', { name: tierLabel }));
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
 
-      act(() => {
-        vi.advanceTimersByTime(61_000);
-      });
+    // All 6 predefined boxers are visible
+    for (const name of ['BUZZSAW', 'RED SPIKE', 'RUSTY', 'SLICK', 'VIPER', 'RONIN']) {
+      expect(screen.getByRole('option', { name: new RegExp(name, 'i') })).toBeInTheDocument();
+    }
 
-      expect(Number(screen.getByTestId('score-right').textContent)).toBeGreaterThan(0);
-      expect(screen.getByRole('status')).toHaveTextContent(/YOU LOSE/i);
+    // Step 1: pick RED SPIKE as P1 via ArrowRight + Enter
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    fireEvent.keyDown(window, { key: 'Enter' });
 
-      fireEvent.click(screen.getByRole('button', { name: /play again/i }));
-      expect(screen.getByTestId('score-left')).toHaveTextContent('0');
-      expect(screen.getByTestId('score-right')).toHaveTextContent('0');
-      expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
-      expect(screen.getByRole('button', { name: tierLabel })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-    },
-  );
+    // Step 2: RED SPIKE is now taken/disabled so CPU cannot pick the same skin
+    const redSpikeTile = screen.getByRole('option', { name: /red spike/i });
+    expect(redSpikeTile).toBeDisabled();
 
-  it('lets the player fight back with WASD, Arrow keys, and Space/J/Enter against Easy AI and score hits', () => {
+    // Pick RONIN as CPU and verify FIGHT! unlocks
+    fireEvent.click(screen.getByRole('option', { name: /ronin/i }));
+    expect(screen.getByRole('button', { name: /fight!/i })).toBeInTheDocument();
+
+    const saved = JSON.parse(window.localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}');
+    expect(saved.playerSkinId).toBe('02');
+    expect(saved.cpuSkinId).toBe('06');
+
+    // Reloading restores P1 cursor on RED SPIKE
+    unmount();
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+    expect(screen.getByRole('option', { name: /red spike/i })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Easy' }));
+  it('Screen 3: locks gameplay for 1.5s READY — FIGHT!, supports Esc/P Pause with Resume/Rematch/Main, and completes a bout', () => {
+    render(<App />);
+    navigateToRing();
 
-    // Angle up with ArrowUp and press forward with KeyD while firing Space, J, and Enter
+    const canvas = screen.getByTestId('ring-canvas') as HTMLCanvasElement;
+    expect(canvas.width).toBe(RING_VIEW_SIZE);
+    expect(canvas.height).toBe(RING_VIEW_SIZE);
+    expect(screen.getByTestId('score-left')).toHaveTextContent('00');
+    expect(screen.getByTestId('score-right')).toHaveTextContent('00');
+    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
+    expect(screen.getByText(/READY — FIGHT!/i)).toBeInTheDocument();
+
+    // During 1.5s pre-round lock, clock stays frozen at 1:00 and inputs do not score
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByText(/READY — FIGHT!/i)).toBeInTheDocument();
+    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
+
+    // After 1.5s, READY banner clears and match starts running
+    act(() => {
+      vi.advanceTimersByTime(2200);
+    });
+    expect(screen.queryByText(/READY — FIGHT!/i)).not.toBeInTheDocument();
+    const liveClock = screen.getByTestId('match-clock').textContent!;
+    expect(liveClock).not.toBe('1:00');
+
+    // Pause via 'P' freezes the clock
+    fireEvent.keyDown(window, { key: 'p', code: 'KeyP' });
+    expect(screen.getByText(/^PAUSED$/i)).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByTestId('match-clock')).toHaveTextContent(liveClock);
+
+    // Resume via Esc resumes clock
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+    expect(screen.queryByText(/^PAUSED$/i)).not.toBeInTheDocument();
+
+    // Pause via button -> Rematch resets to 1:00 + READY — FIGHT!
+    fireEvent.click(screen.getByRole('button', { name: /pause match/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^rematch$/i }));
+    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
+    expect(screen.getByText(/READY — FIGHT!/i)).toBeInTheDocument();
+
+    // Run bout to completion (1.5s ready + 60s round + brief KO hit-stop)
+    act(() => {
+      vi.advanceTimersByTime(63_000);
+    });
+    expect(Number(screen.getByTestId('score-right').textContent)).toBeGreaterThan(0);
+    expect(screen.getByRole('status')).toHaveTextContent(/YOU LOSE/i);
+
+    // Rematch from post-match overlay resets scores, clock, and READY — FIGHT!
+    fireEvent.click(screen.getByRole('button', { name: /^rematch$/i }));
+    expect(screen.getByTestId('score-left')).toHaveTextContent('00');
+    expect(screen.getByTestId('score-right')).toHaveTextContent('00');
+    expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
+    expect(screen.getByText(/READY — FIGHT!/i)).toBeInTheDocument();
+
+    // Pause -> Main Screen returns to Screen 1 menu
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
+    expect(screen.getByRole('menuitem', { name: /select character/i })).toBeInTheDocument();
+  });
+
+  it('lets the player fight back with WASD, Arrow keys, and Space/J/Enter against Easy AI after READY — FIGHT!', () => {
+    render(<App />);
+    navigateToRing({ difficulty: 'easy' });
+
+    // Wait out 1.5s READY — FIGHT!
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+
     fireEvent.keyDown(window, { code: 'ArrowUp' });
     act(() => {
       vi.advanceTimersByTime(110);

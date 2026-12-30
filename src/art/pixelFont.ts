@@ -63,7 +63,9 @@ export interface PixelTextStyle {
   readonly tracking?: number;
   readonly italic?: number;
   readonly fill: readonly Color[];
+  readonly bevel?: { readonly light: Color; readonly dark: Color };
   readonly outline?: Color;
+  readonly outline2?: Color;
   readonly shadow?: { readonly color: Color; readonly dx: number; readonly dy: number };
 }
 
@@ -128,8 +130,11 @@ export function drawPixelText(
   style: PixelTextStyle,
 ): number {
   const { mask, w, h } = buildMask(text, style);
+  const cell = style.cell ?? 1;
   const at = (mx: number, my: number) => (mx >= 0 && my >= 0 && mx < w && my < h ? mask[my * w + mx] : 0);
-  const pad = style.outline !== undefined ? 1 : 0;
+  const o1 = style.outline !== undefined ? 1 : 0;
+  const o2 = style.outline2 !== undefined ? 1 : 0;
+  const pad = o1 + o2;
 
   const stampDilated = (radius: number, ox: number, oy: number, color: Color) => {
     for (let my = -radius; my < h + radius; my++) {
@@ -149,6 +154,9 @@ export function drawPixelText(
       stampDilated(pad, ox, oy, style.shadow.color);
     }
   }
+  if (style.outline2 !== undefined) {
+    stampDilated(pad, 0, 0, style.outline2);
+  }
   if (style.outline !== undefined) {
     stampDilated(1, 0, 0, style.outline);
   }
@@ -157,7 +165,13 @@ export function drawPixelText(
   for (let my = 0; my < h; my++) {
     const band = fill[Math.min(fill.length - 1, Math.floor((my / h) * fill.length))];
     for (let mx = 0; mx < w; mx++) {
-      if (at(mx, my)) frame.set(x + mx, y + my, band);
+      if (!at(mx, my)) continue;
+      let c = band;
+      if (style.bevel && cell >= 2) {
+        if (!at(mx, my - 1) || !at(mx - 1, my)) c = style.bevel.light;
+        else if (!at(mx, my + 1) || !at(mx + 1, my)) c = style.bevel.dark;
+      }
+      frame.set(x + mx, y + my, c);
     }
   }
   return w;

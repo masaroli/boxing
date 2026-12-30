@@ -4,11 +4,11 @@
 
 **Blocked by:** 04: Three-Tier Deterministic AI Opponent (Easy / Normal / Hard), 05: Hand-Crafted 16-Bit Pixel-Art Boxers, Ring & Comic Starbursts
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Screen 1 renders the approved 9:16 Super Punch-Out!!-inspired pixel-art intro with flashing `"PRESS START"`, reveals the top-right pixel sound icon and centered pure-pixel menu (`SELECT CHARACTER`, `OPTIONS` with `AUDIO` & `DIFFICULTY: EASY/NORMAL/HARD`, `BACK`) on interaction, and navigates cleanly via keyboard or pointer
-- [ ] Screen 2 displays the borderless Hero VS matchup on top (CPU hidden until P1 locks in) and 6 distinct predefined 16-bit boxers (`BUZZSAW`, `RED SPIKE`, `RUSTY`, `SLICK`, `VIPER`, `RONIN`) with animated front-facing avatars, two-step P1 → CPU selection via arrows/Enter or click, and prevents CPU from sharing P1's skin
-- [ ] Screen 3 uses the uniform `#77c2de` intro-blue background, large unboxed P1/CPU score numbers, centered gold 1:00 timer + Pause/Sound controls, near-full-width square ring canvas, and a 1.5-second `"READY — FIGHT!"` pre-round cue before punches and movement unlock
-- [ ] Pressing `Esc`, `P`, or the Pause button mid-bout pauses the simulation cleanly and opens the Pause overlay with working Resume, Rematch, and Main Screen actions
-- [ ] Ending a bout by K.O. (50 pts) or time-out (`0:00`) displays `"YOU WIN"`, `"YOU LOSE"`, or `"DRAW"` with the final score and working Rematch and Main Screen buttons
-- [ ] Mute state, last selected boxer(s), and AI difficulty persist in `localStorage` and restore cleanly on reload, verified by React Testing Library integration tests
+- [x] Screen 1 renders the approved 9:16 Super Punch-Out!!-inspired pixel-art intro with flashing `"PRESS START"`, reveals the top-right pixel sound icon and centered pure-pixel menu (`SELECT CHARACTER`, `OPTIONS` with `AUDIO` & `DIFFICULTY: EASY/NORMAL/HARD`, `BACK`) on interaction, and navigates cleanly via keyboard or pointer
+- [x] Screen 2 displays the borderless Hero VS matchup on top (CPU hidden until P1 locks in) and 6 distinct predefined 16-bit boxers (`BUZZSAW`, `RED SPIKE`, `RUSTY`, `SLICK`, `VIPER`, `RONIN`) with animated front-facing avatars, two-step P1 → CPU selection via arrows/Enter or click, and prevents CPU from sharing P1's skin
+- [x] Screen 3 uses the uniform `#77c2de` intro-blue background, large unboxed P1/CPU score numbers, centered gold 1:00 timer + Pause/Sound controls, near-full-width square ring canvas, and a 1.5-second `"READY — FIGHT!"` pre-round cue before punches and movement unlock
+- [x] Pressing `Esc`, `P`, or the Pause button mid-bout pauses the simulation cleanly and opens the Pause overlay with working Resume, Rematch, and Main Screen actions
+- [x] Ending a bout by K.O. (50 pts) or time-out (`0:00`) displays `"YOU WIN"`, `"YOU LOSE"`, or `"DRAW"` with the final score and working Rematch and Main Screen buttons
+- [x] Mute state, last selected boxer(s), and AI difficulty persist in `localStorage` and restore cleanly on reload, verified by React Testing Library integration tests
