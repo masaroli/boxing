@@ -158,7 +158,7 @@ describe('16-bit pixel match renderer', () => {
     expect(diffPixelCount(punchFrame, koFrame)).toBeGreaterThan(150);
   });
 
-  it('renders distinct hit sparks, screen shake, and Yellow/Red/Blue 60s Batman comic starburst callouts', () => {
+  it('renders distinct hit sparks and Yellow/Red/Blue 60s Batman comic starburst callouts without camera shake', () => {
     const state = createMatch({ seed: 1 });
     const baseFrame = new Frame(ARENA_WIDTH, ARENA_HEIGHT);
     renderMatchToFrame(baseFrame, state, EMPTY_RING_EFFECTS, {
@@ -166,7 +166,7 @@ describe('16-bit pixel match renderer', () => {
       rightSkin: ROSTER[1],
     });
 
-    // Block spark vs power spark + screen shake
+    // Block spark vs power spark (ring stays steady — no camera shake)
     const blockEffects = stepRingEffects(EMPTY_RING_EFFECTS, [
       { type: 'punch-blocked', attacker: 'left', defender: 'right', arm: 'left', x: 100, y: 100, tick: 1 },
     ]);
@@ -196,8 +196,10 @@ describe('16-bit pixel match renderer', () => {
       rightSkin: ROSTER[1],
     });
     expect(regionContainsColor(powerFrame, 85, 85, 115, 115, hex('#facc15'))).toBe(true);
-    // Screen-shake shifts the ring corner posts relative to the unshaken base frame
-    expect(diffPixelCount(baseFrame, powerFrame)).toBeGreaterThan(1000);
+    // Corner post stays locked in place (no screen shake)
+    expect(powerFrame.get(RING_BOUNDS.left, RING_BOUNDS.top)).toBe(
+      baseFrame.get(RING_BOUNDS.left, RING_BOUNDS.top),
+    );
 
     // Yellow Flurry!, Red Outclassing!, Blue Dominating! comic starbursts each paint their signature color
     const milestoneCases = [

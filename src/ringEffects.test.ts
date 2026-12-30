@@ -9,7 +9,7 @@ import {
 } from './ringEffects';
 
 describe('stepRingEffects', () => {
-  it('triggers distinct hit-flash, shake, and brief hit-stop for 2pt power punches vs 1pt jabs', () => {
+  it('triggers distinct hit-flash and power follow-through for 2pt power punches vs 1pt jabs without screen shake', () => {
     const jabEvent: MatchEvent = {
       type: 'punch-landed',
       attacker: 'left',
@@ -28,7 +28,6 @@ describe('stepRingEffects', () => {
     ]);
     expect(afterJab.hitFlashTicks.right).toBeGreaterThan(0);
     expect(afterJab.hitFlashTicks.left).toBe(0);
-    expect(afterJab.shakeTicks).toBe(0);
     expect(afterJab.hitStopTicks).toBe(0);
 
     const powerEvent: MatchEvent = {
@@ -52,9 +51,7 @@ describe('stepRingEffects', () => {
     expect(afterJab.hitFlashTicks.right % 2).toBe(1);
     expect(afterPower.hitFlashTicks.right % 2).toBe(1);
     expect(afterPower.powerPunchTicks.left).toBeGreaterThan(0);
-    expect(afterPower.shakeTicks).toBeGreaterThan(0);
-    expect(afterPower.shakeIntensity).toBeGreaterThan(0);
-    expect(afterPower.hitStopTicks).toBeGreaterThan(0);
+    expect(afterPower.hitStopTicks).toBe(0);
 
     // All impact timers decay cleanly back to zero
     let state = afterPower;
@@ -64,7 +61,6 @@ describe('stepRingEffects', () => {
     expect(state.sparks).toHaveLength(0);
     expect(state.hitFlashTicks.right).toBe(0);
     expect(state.powerPunchTicks.left).toBe(0);
-    expect(state.shakeTicks).toBe(0);
     expect(state.hitStopTicks).toBe(0);
   });
 
@@ -102,7 +98,6 @@ describe('stepRingEffects', () => {
     ]);
     expect(afterBlock.blockFlashTicks.left).toBeGreaterThan(0);
     expect(afterBlock.hitFlashTicks.left).toBe(0);
-    expect(afterBlock.shakeTicks).toBe(0);
   });
 
   it('tracks rope flex per wall, ~0.8s comic starburst callouts, and KO camera impact', () => {
@@ -131,7 +126,6 @@ describe('stepRingEffects', () => {
       y: 100,
       ticksRemaining: CALLOUT_TTL_TICKS,
     });
-    expect(next.shakeTicks).toBeGreaterThan(0);
     expect(next.hitStopTicks).toBeGreaterThan(0);
   });
 });

@@ -9,12 +9,6 @@ const POWER_HIT_FLASH_TICKS = 5; // odd so impact frame (tick 0) flashes immedia
 const BLOCK_FLASH_TICKS = 7;
 const POWER_PUNCH_FOLLOW_TICKS = 12;
 
-const POWER_SHAKE_TICKS = 7;
-const POWER_SHAKE_INTENSITY = 2;
-const POWER_HIT_STOP_TICKS = 3;
-
-const KO_SHAKE_TICKS = 14;
-const KO_SHAKE_INTENSITY = 3;
 const KO_HIT_STOP_TICKS = 5;
 
 export type SparkKind = 'block' | 'jab' | 'power';
@@ -51,8 +45,6 @@ export interface RingEffectsState {
   readonly blockFlashTicks: Readonly<Record<FighterSide, number>>;
   readonly powerPunchTicks: Readonly<Record<FighterSide, number>>;
   readonly walk: Readonly<Record<FighterSide, FighterWalkVisual>>;
-  readonly shakeTicks: number;
-  readonly shakeIntensity: number;
   readonly hitStopTicks: number;
 }
 
@@ -70,8 +62,6 @@ export const EMPTY_RING_EFFECTS: RingEffectsState = {
   blockFlashTicks: { left: 0, right: 0 },
   powerPunchTicks: { left: 0, right: 0 },
   walk: { left: INITIAL_WALK, right: INITIAL_WALK },
-  shakeTicks: 0,
-  shakeIntensity: 0,
   hitStopTicks: 0,
 };
 
@@ -128,8 +118,6 @@ export function stepRingEffects(
     right: Math.max(0, effects.powerPunchTicks.right - 1),
   };
 
-  let shakeTicks = Math.max(0, effects.shakeTicks - 1);
-  let shakeIntensity = shakeTicks > 0 ? effects.shakeIntensity : 0;
   let hitStopTicks = Math.max(0, effects.hitStopTicks - 1);
 
   let callout: ComicCallout | null =
@@ -147,9 +135,6 @@ export function stepRingEffects(
       hitFlashTicks[event.defender] = Math.max(hitFlashTicks[event.defender], flash);
       if (event.kind === 'power') {
         powerPunchTicks[event.attacker] = POWER_PUNCH_FOLLOW_TICKS;
-        shakeTicks = Math.max(shakeTicks, POWER_SHAKE_TICKS);
-        shakeIntensity = Math.max(shakeIntensity, POWER_SHAKE_INTENSITY);
-        hitStopTicks = Math.max(hitStopTicks, POWER_HIT_STOP_TICKS);
       }
     } else if (event.type === 'rope-bounce') {
       ropeFlexTicks[event.wall] = ROPE_FLEX_TTL_TICKS;
@@ -162,8 +147,6 @@ export function stepRingEffects(
         ticksRemaining: CALLOUT_TTL_TICKS,
       };
     } else if (event.type === 'match-ended' && event.outcome.reason === 'ko') {
-      shakeTicks = Math.max(shakeTicks, KO_SHAKE_TICKS);
-      shakeIntensity = Math.max(shakeIntensity, KO_SHAKE_INTENSITY);
       hitStopTicks = Math.max(hitStopTicks, KO_HIT_STOP_TICKS);
     }
   }
@@ -179,8 +162,6 @@ export function stepRingEffects(
       left: stepWalkVisual(effects.walk.left, positions?.left),
       right: stepWalkVisual(effects.walk.right, positions?.right),
     },
-    shakeTicks,
-    shakeIntensity,
     hitStopTicks,
   };
 }

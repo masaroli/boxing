@@ -71,7 +71,7 @@ Build a browser-based solo boxing game (`boxing` v1) that faithfully captures At
 - **16-Bit Pixel-Art Rendering Module**:
   - Logical low-resolution integer-scaled Canvas 2D surface with nearest-neighbor crisp pixel scaling.
   - Hand-crafted indexed/palette-swappable top-down pixel-art sprite frames covering idle, walk, left/right jab, left/right power punch, block, hit recoil, and KO collapse so any skin/hair/glove palette swaps cleanly with shading and highlights intact.
-  - Approved Variant D 16-bit arcade ring (`prototype/ticket-02-visual-direction`): uniform `#77c2de` intro-blue apron, textured light-canvas mat, flexing red/white/blue ropes responding to rope-bounce events, blue/red padded corner posts, hit sparks, brief hit-stop/screen-shake, and 60s Batman-style jagged comic starburst overlays for `"Flurry!"`, `"Outclassing!"`, and `"Dominating!"`.
+  - Approved Variant D 16-bit arcade ring (`prototype/ticket-02-visual-direction`): uniform `#77c2de` intro-blue apron, textured light-canvas mat, flexing red/white/blue ropes responding to rope-bounce events, blue/red padded corner posts, distinct jab/power/block hit sparks & flash feedback (no screen-shake), and 60s Batman-style jagged comic starburst overlays for `"Flurry!"`, `"Outclassing!"`, and `"Dominating!"`.
 - **Visual Prototype Checkpoint**:
   - Completed and signed off via Variant D (`prototype/ticket-02-visual-direction`, commit `d54229f`).
 - **Three-Screen React Shell & Mobile Controls (9:16 Arcade Layout)**:

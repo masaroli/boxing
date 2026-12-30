@@ -112,24 +112,8 @@ export class Frame {
     this.data[i] = scaleColor(this.data[i], f);
   }
 
-  /** Copy a same-sized frame into this one, optionally offset for camera shake with a fill color. */
-  copyFrom(other: Frame, dx = 0, dy = 0, fillColor: Color = 0): void {
-    if (dx === 0 && dy === 0 && other.w === this.w && other.h === this.h) {
-      this.data.set(other.data);
-      return;
-    }
-    this.fill(fillColor);
-    for (let y = 0; y < this.h; y++) {
-      const sy = y - dy;
-      if (sy < 0 || sy >= other.h) continue;
-      const dstRow = y * this.w;
-      const srcRow = sy * other.w;
-      for (let x = 0; x < this.w; x++) {
-        const sx = x - dx;
-        if (sx < 0 || sx >= other.w) continue;
-        this.data[dstRow + x] = other.data[srcRow + sx];
-      }
-    }
+  copyFrom(other: Frame): void {
+    this.data.set(other.data);
   }
 
   /** Blit non-zero pixels from a sprite frame onto this frame at top-left (ox, oy). */

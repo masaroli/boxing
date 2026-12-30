@@ -35,16 +35,6 @@ export const DEFAULT_RENDER_SKINS: PixelRenderOptions = {
   rightSkin: pickContrastingOpponent(ROSTER[0]),
 };
 
-function computeShakeOffset(effects: RingEffectsState, tick: number): { x: number; y: number } {
-  if (effects.shakeTicks <= 0 || effects.shakeIntensity <= 0) {
-    return { x: 0, y: 0 };
-  }
-  const dirX = effects.shakeTicks % 2 === 0 ? 1 : -1;
-  const dirY = (effects.shakeTicks + tick) % 3 === 0 ? 1 : -1;
-  const decay = effects.shakeTicks <= 2 ? 1 : effects.shakeIntensity;
-  return { x: dirX * decay, y: dirY * Math.max(1, decay - 1) };
-}
-
 function buildFighterRig(
   fighter: FighterState,
   opponent: FighterState,
@@ -157,8 +147,6 @@ export function renderMatchToFrame(
   effects: RingEffectsState = EMPTY_RING_EFFECTS,
   options: PixelRenderOptions = DEFAULT_RENDER_SKINS,
 ): void {
-  const shake = computeShakeOffset(effects, state.tick);
-
   const ropeFlex = {
     left: effects.ropeFlexTicks.left / ROPE_FLEX_TTL_TICKS,
     right: effects.ropeFlexTicks.right / ROPE_FLEX_TTL_TICKS,
@@ -166,7 +154,7 @@ export function renderMatchToFrame(
     bottom: effects.ropeFlexTicks.bottom / ROPE_FLEX_TTL_TICKS,
   } as const;
 
-  drawRingBackground(frame, ropeFlex, shake.x, shake.y);
+  drawRingBackground(frame, ropeFlex);
 
   const leftRig = buildFighterRig(state.left, state.right, state, effects, 'left');
   const rightRig = buildFighterRig(state.right, state.left, state, effects, 'right');
@@ -174,8 +162,8 @@ export function renderMatchToFrame(
   const drawLeft = () =>
     drawBoxer(frame, {
       skin: options.leftSkin,
-      x: state.left.x + shake.x,
-      y: state.left.y + shake.y,
+      x: state.left.x,
+      y: state.left.y,
       facing: state.left.facing,
       rig: leftRig,
     });
@@ -183,8 +171,8 @@ export function renderMatchToFrame(
   const drawRight = () =>
     drawBoxer(frame, {
       skin: options.rightSkin,
-      x: state.right.x + shake.x,
-      y: state.right.y + shake.y,
+      x: state.right.x,
+      y: state.right.y,
       facing: state.right.facing,
       rig: rightRig,
     });
@@ -200,7 +188,7 @@ export function renderMatchToFrame(
 
   for (const spark of effects.sparks) {
     const progress = 1 - spark.ticksRemaining / SPARK_TTL_TICKS;
-    drawHitSpark(frame, spark.kind, spark.x + shake.x, spark.y + shake.y, progress);
+    drawHitSpark(frame, spark.kind, spark.x, spark.y, progress);
   }
 
   if (effects.callout) {

@@ -98,8 +98,6 @@ function drawRope(
   end: number,
   dir: -1 | 1,
   intensity: number,
-  ox: number,
-  oy: number,
 ): void {
   const span = end - start;
   const maxBow = Math.round(intensity * 5);
@@ -121,9 +119,9 @@ function drawRope(
     const bow = Math.round(Math.sin(Math.PI * u) * maxBow) * dir;
     for (const [offset, col] of band) {
       if (axis === 'horizontal') {
-        frame.set(pos + ox, anchor + bow + oy + offset, col);
+        frame.set(pos, anchor + bow + offset, col);
       } else {
-        frame.set(anchor + bow + ox + offset, pos + oy, col);
+        frame.set(anchor + bow + offset, pos, col);
       }
     }
   }
@@ -157,23 +155,21 @@ function drawCornerPost(
   frame.set(px + 1, py + 1, dark);
 }
 
-/** Paint the square 16-bit boxing ring with flexing ropes, padded posts, and optional camera shake offset. */
+/** Paint the square 16-bit boxing ring with flexing ropes and padded corner posts. */
 export function drawRingBackground(
   frame: Frame,
   ropeFlex: Readonly<Record<RopeWall, number>>,
-  shakeX = 0,
-  shakeY = 0,
 ): void {
-  frame.copyFrom(buildStaticRingBase(), shakeX, shakeY, RING_PALETTE.apronBg);
+  frame.copyFrom(buildStaticRingBase());
 
   const { left, right, top, bottom } = RING_BOUNDS;
-  drawRope(frame, 'horizontal', top, left, right, -1, ropeFlex.top, shakeX, shakeY);
-  drawRope(frame, 'horizontal', bottom, left, right, 1, ropeFlex.bottom, shakeX, shakeY);
-  drawRope(frame, 'vertical', left, top, bottom, -1, ropeFlex.left, shakeX, shakeY);
-  drawRope(frame, 'vertical', right, top, bottom, 1, ropeFlex.right, shakeX, shakeY);
+  drawRope(frame, 'horizontal', top, left, right, -1, ropeFlex.top);
+  drawRope(frame, 'horizontal', bottom, left, right, 1, ropeFlex.bottom);
+  drawRope(frame, 'vertical', left, top, bottom, -1, ropeFlex.left);
+  drawRope(frame, 'vertical', right, top, bottom, 1, ropeFlex.right);
 
-  drawCornerPost(frame, left + shakeX, top + shakeY, RING_PALETTE.postLeft, 1, 1);
-  drawCornerPost(frame, left + shakeX, bottom + shakeY, RING_PALETTE.postLeft, 1, -1);
-  drawCornerPost(frame, right + shakeX, top + shakeY, RING_PALETTE.postRight, -1, 1);
-  drawCornerPost(frame, right + shakeX, bottom + shakeY, RING_PALETTE.postRight, -1, -1);
+  drawCornerPost(frame, left, top, RING_PALETTE.postLeft, 1, 1);
+  drawCornerPost(frame, left, bottom, RING_PALETTE.postLeft, 1, -1);
+  drawCornerPost(frame, right, top, RING_PALETTE.postRight, -1, 1);
+  drawCornerPost(frame, right, bottom, RING_PALETTE.postRight, -1, -1);
 }
