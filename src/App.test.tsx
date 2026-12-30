@@ -276,6 +276,13 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
     expect(audioA.engine.stopIntroTrack).toHaveBeenCalled();
 
+    // Returning from Screen 2 to Main Screen restarts the intro soundtrack
+    fireEvent.click(screen.getByRole('button', { name: /← title/i }));
+    expect(audioA.engine.startIntroTrack).toHaveBeenCalledTimes(2);
+
+    // Go back to Screen 2 -> stops intro track again
+    fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+
     // Screen 2 arrow nav + lock plays menu SFX
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(audioA.sfxLog).toContain('menu-move');
@@ -295,6 +302,10 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     });
     expect(audioA.sfxLog.some((id) => id === 'jab' || id === 'power')).toBe(true);
     expect(audioA.sfxLog.some((id) => id === 'ko' || id === 'closing-bell')).toBe(true);
+
+    // Returning from Screen 3 to Main Screen restarts the intro soundtrack again
+    fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
+    expect(audioA.engine.startIntroTrack).toHaveBeenCalledTimes(3);
 
     // Mute and reload -> new App initializes audio engine with persisted muted = true
     fireEvent.click(screen.getByRole('button', { name: /mute sound/i }));

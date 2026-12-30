@@ -36,6 +36,45 @@ export interface WebAudioSoundEngineOptions {
 
 const MASTER_VOLUME = 0.36;
 
+// Minimal valid 44-byte silent PCM WAV (1 sample at 8kHz) used to nudge older iOS Safari out of ambient/silent mode.
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+function isAppleTouchBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent ?? '';
+  return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1);
+}
+
+function enablePlaybackAudioSession(): void {
+  if (typeof navigator !== 'undefined') {
+    const navWithSession = navigator as Navigator & {
+      audioSession?: { type: string };
+    };
+    if (navWithSession.audioSession) {
+      try {
+        navWithSession.audioSession.type = 'playback';
+        return;
+      } catch {
+        // Fall through to silent <audio> unlock if audioSession is read-only
+      }
+    }
+  }
+
+  // Legacy iOS Safari (< 16.4) fallback: playing an inline silent WAV flips the hardware session to playback
+  if (isAppleTouchBrowser() && typeof Audio === 'function') {
+    try {
+      const el = new Audio(SILENT_WAV_DATA_URI);
+      el.setAttribute('playsinline', '');
+      void el.play?.().catch(() => {
+        // Ignore autoplay rejections
+      });
+    } catch {
+      // Ignore environments without HTMLAudioElement playback
+    }
+  }
+}
+
 function createBrowserAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const ctor =
@@ -212,6 +251,8 @@ export function createWebAudioSoundEngine(
   let graph: (AudioGraph & { readonly masterGain: GainNode }) | null = null;
   let introTrack: IntroTrackController | null = null;
 
+  let playbackSessionEnabled = false;
+
   const ensureGraph = (): (AudioGraph & { readonly masterGain: GainNode }) | null => {
     if (graph) return graph;
     const ctx = createContext();
@@ -246,6 +287,10 @@ export function createWebAudioSoundEngine(
 
   return {
     unlock: () => {
+      if (!playbackSessionEnabled) {
+        playbackSessionEnabled = true;
+        enablePlaybackAudioSession();
+      }
       const g = ensureGraph();
       if (!g) return;
       if (g.ctx.state === 'suspended') {
