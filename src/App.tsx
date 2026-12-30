@@ -148,6 +148,7 @@ export function App({ audioEngine }: AppProps = {}) {
             playerSkin={playerSkin}
             cpuSkin={cpuSkin}
             muted={prefs.muted}
+            touchEnabled={touchEnabled}
             onToggleMuted={toggleMuted}
             onPlaySfx={playSfx}
             onSelectPlayerSkin={selectPlayerSkin}

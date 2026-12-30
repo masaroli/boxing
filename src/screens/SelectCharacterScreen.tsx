@@ -23,6 +23,7 @@ export interface SelectCharacterScreenProps {
   readonly playerSkin: BoxerCosmetic;
   readonly cpuSkin: BoxerCosmetic;
   readonly muted: boolean;
+  readonly touchEnabled?: boolean;
   readonly onToggleMuted: () => void;
   readonly onPlaySfx?: (id: SfxId) => void;
   readonly onSelectPlayerSkin: (id: string) => void;
@@ -35,6 +36,7 @@ export function SelectCharacterScreen({
   playerSkin,
   cpuSkin,
   muted,
+  touchEnabled = false,
   onToggleMuted,
   onPlaySfx,
   onSelectPlayerSkin,
@@ -114,6 +116,32 @@ export function SelectCharacterScreen({
     } else {
       confirmRosterIndex(safeCursorIndex);
     }
+  };
+
+  // On touch devices (no hover), 1st tap highlights & previews fighter with "SELECT" badge; 2nd tap confirms
+  const handleTileClick = (idx: number) => {
+    const picked = ROSTER[idx];
+    if (!picked) return;
+    if (step !== 'p1' && picked.id === playerSkin.id) return;
+
+    if (touchEnabled) {
+      if (step === 'ready') {
+        if (picked.id === cpuSkin.id) return;
+        onPlaySfx?.('menu-move');
+        setStep('cpu');
+        setCursorIndex(idx);
+        setHoveredIndex(null);
+        return;
+      }
+      if (idx !== safeCursorIndex) {
+        onPlaySfx?.('menu-move');
+        setCursorIndex(idx);
+        setHoveredIndex(null);
+        return;
+      }
+    }
+
+    confirmRosterIndex(idx);
   };
 
   useEffect(() => {
@@ -206,7 +234,7 @@ export function SelectCharacterScreen({
         </button>
 
         <div className="hero-vs" aria-hidden="true">
-          <VsPixelCanvas scale={2} />
+          <VsPixelCanvas className="hero-vs-canvas" />
         </div>
 
         <button
@@ -281,12 +309,16 @@ export function SelectCharacterScreen({
                   .filter(Boolean)
                   .join(' ')}
                 onMouseEnter={() => {
-                  if (isTakenByP1) return;
+                  // Ignore synthetic mouseenter fired before tap on iOS/mobile touch so 1st tap only highlights
+                  if (touchEnabled || isTakenByP1) return;
                   setHoveredIndex(idx);
                   if (step !== 'ready') setCursorIndex(idx);
                 }}
-                onMouseLeave={() => setHoveredIndex(null)}
-                onClick={() => confirmRosterIndex(idx)}
+                onMouseLeave={() => {
+                  if (touchEnabled) return;
+                  setHoveredIndex(null);
+                }}
+                onClick={() => handleTileClick(idx)}
               >
                 {isLockedP1 && <span className="tile-badge tile-badge--p1">P1</span>}
                 {isLockedCpu && <span className="tile-badge tile-badge--cpu">CPU</span>}
@@ -295,6 +327,13 @@ export function SelectCharacterScreen({
                     className={`tile-badge ${step === 'cpu' ? 'tile-badge--cpu' : 'tile-badge--p1'}`}
                   >
                     {step === 'cpu' ? 'CPU' : 'P1'}
+                  </span>
+                )}
+                {touchEnabled && isCursor && (
+                  <span
+                    className={`tile-select-pill${step === 'cpu' ? ' tile-select-pill--cpu' : ''}`}
+                  >
+                    SELECT
                   </span>
                 )}
                 <BoxerAvatarCanvas
