@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { BoxerCosmetic } from '../art/skins';
+import type { SfxId } from '../audio/soundEngine';
 import { SoundIconCanvas } from '../components/PixelCanvases';
 import type { AiDifficulty } from '../engine/aiController';
-import type { MatchOutcome } from '../engine/matchEngine';
+import type { MatchEvent, MatchOutcome } from '../engine/matchEngine';
 import { RING_VIEW_SIZE } from '../renderer/pixelRenderer';
 import { useMatchSession } from '../useMatchSession';
 
@@ -12,6 +13,8 @@ export interface RingScreenProps {
   readonly cpuSkin: BoxerCosmetic;
   readonly muted: boolean;
   readonly onToggleMuted: () => void;
+  readonly onPlaySfx?: (id: SfxId) => void;
+  readonly onMatchEvents?: (events: readonly MatchEvent[]) => void;
   readonly onMainScreen: () => void;
 }
 
@@ -36,6 +39,8 @@ export function RingScreen({
   cpuSkin,
   muted,
   onToggleMuted,
+  onPlaySfx,
+  onMatchEvents,
   onMainScreen,
 }: RingScreenProps) {
   const [paused, setPaused] = useState(false);
@@ -45,6 +50,7 @@ export function RingScreen({
     leftSkin: playerSkin,
     rightSkin: cpuSkin,
     paused,
+    onMatchEvents,
   });
 
   // Pause toggle via Esc or P during live/ready bout (ignore OS key-repeat so holding doesn't flicker)
@@ -53,16 +59,23 @@ export function RingScreen({
       if (hud.outcome !== null || event.repeat) return;
       if (event.key === 'Escape' || event.code === 'KeyP') {
         event.preventDefault();
+        onPlaySfx?.('menu-move');
         setPaused((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hud.outcome]);
+  }, [hud.outcome, onPlaySfx]);
 
   const handleRematch = () => {
+    onPlaySfx?.('menu-confirm');
     setPaused(false);
     rematch();
+  };
+
+  const handleMainScreen = () => {
+    onPlaySfx?.('menu-back');
+    onMainScreen();
   };
 
   return (
@@ -89,6 +102,7 @@ export function RingScreen({
               title={paused ? 'Resume (Esc / P)' : 'Pause (Esc / P)'}
               onClick={(event) => {
                 event.currentTarget.blur();
+                onPlaySfx?.('menu-move');
                 setPaused((prev) => !prev);
               }}
             >
@@ -147,14 +161,17 @@ export function RingScreen({
               <button
                 type="button"
                 className="overlay-btn overlay-btn--primary"
-                onClick={() => setPaused(false)}
+                onClick={() => {
+                  onPlaySfx?.('menu-confirm');
+                  setPaused(false);
+                }}
               >
                 RESUME
               </button>
               <button type="button" className="overlay-btn" onClick={handleRematch}>
                 REMATCH
               </button>
-              <button type="button" className="overlay-btn" onClick={onMainScreen}>
+              <button type="button" className="overlay-btn" onClick={handleMainScreen}>
                 MAIN SCREEN
               </button>
             </div>
@@ -175,7 +192,7 @@ export function RingScreen({
               >
                 REMATCH
               </button>
-              <button type="button" className="overlay-btn" onClick={onMainScreen}>
+              <button type="button" className="overlay-btn" onClick={handleMainScreen}>
                 MAIN SCREEN
               </button>
             </div>

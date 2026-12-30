@@ -8,6 +8,7 @@ import {
   type IntroMenuItemId,
   type IntroPhase,
 } from '../art/introScene';
+import type { SfxId } from '../audio/soundEngine';
 import type { AiDifficulty } from '../engine/aiController';
 
 export interface TitleScreenProps {
@@ -17,6 +18,7 @@ export interface TitleScreenProps {
   readonly onPressStart?: () => void;
   readonly onToggleMuted: () => void;
   readonly onCycleDifficulty: (delta?: 1 | -1) => void;
+  readonly onPlaySfx?: (id: SfxId) => void;
   readonly onSelectCharacter: () => void;
 }
 
@@ -32,6 +34,7 @@ export function TitleScreen({
   onPressStart,
   onToggleMuted,
   onCycleDifficulty,
+  onPlaySfx,
   onSelectCharacter,
 }: TitleScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -79,19 +82,24 @@ export function TitleScreen({
   const activateItem = (itemId: IntroMenuItemId) => {
     switch (itemId) {
       case 'select':
+        onPlaySfx?.('menu-confirm');
         onSelectCharacter();
         break;
       case 'options':
+        onPlaySfx?.('menu-confirm');
         setPhase('options');
         setSelectedItemId('audio');
         break;
       case 'audio':
+        onPlaySfx?.('menu-confirm');
         onToggleMuted();
         break;
       case 'difficulty':
+        onPlaySfx?.('menu-move');
         onCycleDifficulty(1);
         break;
       case 'back':
+        onPlaySfx?.('menu-back');
         setPhase('menu');
         setSelectedItemId('options');
         break;
@@ -106,6 +114,7 @@ export function TitleScreen({
           const idx = Math.max(0, menuRows.findIndex((r) => r.id === selectedItemId));
           const prevRow = menuRows[(idx - 1 + menuRows.length) % menuRows.length];
           setSelectedItemId(prevRow.id);
+          onPlaySfx?.('menu-move');
         }
       } else if (event.key === 'ArrowDown' || event.code === 'KeyS') {
         if (menuRows.length > 0) {
@@ -113,6 +122,7 @@ export function TitleScreen({
           const idx = Math.max(0, menuRows.findIndex((r) => r.id === selectedItemId));
           const nextRow = menuRows[(idx + 1) % menuRows.length];
           setSelectedItemId(nextRow.id);
+          onPlaySfx?.('menu-move');
         }
       } else if (
         phase === 'options' &&
@@ -120,6 +130,7 @@ export function TitleScreen({
         (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
       ) {
         event.preventDefault();
+        onPlaySfx?.('menu-move');
         onCycleDifficulty(event.key === 'ArrowRight' ? 1 : -1);
       } else if (event.key === 'Enter' || event.key === ' ') {
         // Do not hijack Enter/Space when an auxiliary button (e.g. Mute sound icon) has keyboard focus
@@ -134,6 +145,7 @@ export function TitleScreen({
         }
       } else if (event.key === 'Escape' && phase === 'options') {
         event.preventDefault();
+        onPlaySfx?.('menu-back');
         setPhase('menu');
         setSelectedItemId('options');
       }

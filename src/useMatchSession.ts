@@ -12,6 +12,7 @@ import {
   READY_LOCK_TICKS,
   stepMatch,
   TICK_RATE,
+  type MatchEvent,
   type MatchOutcome,
   type MatchState,
   type StreakCallout,
@@ -28,6 +29,7 @@ export interface MatchSessionConfig {
   readonly leftSkin: BoxerCosmetic;
   readonly rightSkin: BoxerCosmetic;
   readonly paused: boolean;
+  readonly onMatchEvents?: (events: readonly MatchEvent[]) => void;
 }
 
 export interface HudSnapshot {
@@ -87,6 +89,9 @@ export function useMatchSession(config: MatchSessionConfig) {
 
   const pausedRef = useRef<boolean>(config.paused);
   pausedRef.current = config.paused;
+
+  const onMatchEventsRef = useRef(config.onMatchEvents);
+  onMatchEventsRef.current = config.onMatchEvents;
 
   const matchRef = useRef<MatchState | null>(null);
   if (matchRef.current === null) {
@@ -173,6 +178,9 @@ export function useMatchSession(config: MatchSessionConfig) {
               result = stepMatch(current, p1Input, aiStep.input);
             }
             matchRef.current = result.state;
+            if (result.events.length > 0) {
+              onMatchEventsRef.current?.(result.events);
+            }
             effectsRef.current = stepRingEffects(effectsRef.current, result.events, {
               left: { x: result.state.left.x, y: result.state.left.y },
               right: { x: result.state.right.x, y: result.state.right.y },

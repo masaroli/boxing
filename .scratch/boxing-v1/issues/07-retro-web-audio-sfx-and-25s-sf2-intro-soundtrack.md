@@ -4,10 +4,10 @@
 
 **Blocked by:** 06: Three-Screen Arcade Flow, 6-Boxer Roster & Match UX
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Audio context unlocks cleanly on the `"PRESS START / TAP TO PLAY"` user gesture without browser autoplay errors
-- [ ] Unlocking Screen 1 plays a recognizable ~25-second synthesized chiptune/arcade intro soundtrack inspired by Street Fighter II's intro energy, and stops/fades immediately when the user skips to Character Select
-- [ ] Match and UI events trigger distinct procedural retro SFX: opening/closing bell, 1pt jab snap, 2pt heavy punch thud, passive glove block, rope bounce thump, escalating 5/10/20 hit-streak milestone stings, KO fanfare, and menu navigation/confirm blips
-- [ ] Persistent Mute toggle is accessible on all three screens, immediately silences or restores all music and SFX, and persists across page reloads in `localStorage`
-- [ ] Automated app integration tests verify audio unlock, intro track start/stop on skip, event-to-SFX dispatch, and persisted mute state through the mocked audio adapter seam
+- [x] Audio context unlocks cleanly on the `"PRESS START / TAP TO PLAY"` user gesture without browser autoplay errors
+- [x] Unlocking Screen 1 plays a recognizable ~25-second synthesized chiptune/arcade intro soundtrack inspired by Street Fighter II's intro energy, and stops/fades immediately when the user skips to Character Select
+- [x] Match and UI events trigger distinct procedural retro SFX: opening/closing bell, 1pt jab snap, 2pt heavy punch thud, passive glove block, rope bounce thump, escalating 5/10/20 hit-streak milestone stings, KO fanfare, and menu navigation/confirm blips
+- [x] Persistent Mute toggle is accessible on all three screens, immediately silences or restores all music and SFX, and persists across page reloads in `localStorage`
+- [x] Automated app integration tests verify audio unlock, intro track start/stop on skip, event-to-SFX dispatch, and persisted mute state through the mocked audio adapter seam

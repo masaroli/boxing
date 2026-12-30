@@ -1,8 +1,24 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+import type { SfxId, SoundEngine } from './audio/soundEngine';
 import { RING_VIEW_SIZE } from './renderer/pixelRenderer';
 import { PREFERENCES_STORAGE_KEY } from './storage/preferences';
+
+function createMockAudioEngine() {
+  const sfxLog: SfxId[] = [];
+  const engine: SoundEngine = {
+    unlock: vi.fn(),
+    setMuted: vi.fn(),
+    startIntroTrack: vi.fn(),
+    stopIntroTrack: vi.fn(),
+    playSfx: vi.fn((id: SfxId) => {
+      sfxLog.push(id);
+    }),
+    dispose: vi.fn(),
+  };
+  return { engine, sfxLog };
+}
 
 function createMockCanvasContext(): CanvasRenderingContext2D {
   return {
@@ -233,5 +249,58 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     fireEvent.keyUp(window, { code: 'KeyD' });
 
     expect(Number(screen.getByTestId('score-left').textContent)).toBeGreaterThan(0);
+  });
+
+  it('unlocks audio & starts 25s SF2 intro on PRESS START, stops intro on skip to Screen 2, dispatches match SFX, and syncs persisted mute', () => {
+    const audioA = createMockAudioEngine();
+    const { unmount } = render(<App audioEngine={audioA.engine} />);
+
+    // Before PRESS START, audio is neither unlocked nor playing the intro track
+    expect(audioA.engine.unlock).not.toHaveBeenCalled();
+    expect(audioA.engine.startIntroTrack).not.toHaveBeenCalled();
+
+    // PRESS START unlocks audio, starts the intro soundtrack, and plays confirm blip
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    expect(audioA.engine.unlock).toHaveBeenCalledTimes(1);
+    expect(audioA.engine.startIntroTrack).toHaveBeenCalledTimes(1);
+    expect(audioA.sfxLog).toContain('menu-confirm');
+
+    // Muting immediately syncs to the audio engine and persists
+    fireEvent.click(screen.getByRole('button', { name: /mute sound/i }));
+    expect(audioA.engine.setMuted).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole('button', { name: /unmute sound/i }));
+    expect(audioA.engine.setMuted).toHaveBeenLastCalledWith(false);
+
+    // Skipping to Screen 2 immediately stops the intro soundtrack
+    fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+    expect(audioA.engine.stopIntroTrack).toHaveBeenCalled();
+
+    // Screen 2 arrow nav + lock plays menu SFX
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(audioA.sfxLog).toContain('menu-move');
+    fireEvent.click(screen.getByRole('button', { name: /lock p1 fighter/i }));
+    fireEvent.click(screen.getByRole('button', { name: /lock cpu fighter/i }));
+    fireEvent.click(screen.getByRole('button', { name: /fight!/i }));
+
+    // Wait out 1.5s READY — FIGHT! -> opening bell SFX fires
+    act(() => {
+      vi.advanceTimersByTime(1700);
+    });
+    expect(audioA.sfxLog).toContain('bell');
+
+    // Run bout to completion -> combat hits + closing/KO SFX fire
+    act(() => {
+      vi.advanceTimersByTime(62_000);
+    });
+    expect(audioA.sfxLog.some((id) => id === 'jab' || id === 'power')).toBe(true);
+    expect(audioA.sfxLog.some((id) => id === 'ko' || id === 'closing-bell')).toBe(true);
+
+    // Mute and reload -> new App initializes audio engine with persisted muted = true
+    fireEvent.click(screen.getByRole('button', { name: /mute sound/i }));
+    unmount();
+
+    const audioB = createMockAudioEngine();
+    render(<App audioEngine={audioB.engine} />);
+    expect(audioB.engine.setMuted).toHaveBeenCalledWith(true);
   });
 });

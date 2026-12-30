@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ROSTER, type BoxerCosmetic } from '../art/skins';
+import type { SfxId } from '../audio/soundEngine';
 import { BoxerAvatarCanvas, SoundIconCanvas, VsPixelCanvas } from '../components/PixelCanvases';
 
 type SelectStep = 'p1' | 'cpu' | 'ready';
@@ -23,6 +24,7 @@ export interface SelectCharacterScreenProps {
   readonly cpuSkin: BoxerCosmetic;
   readonly muted: boolean;
   readonly onToggleMuted: () => void;
+  readonly onPlaySfx?: (id: SfxId) => void;
   readonly onSelectPlayerSkin: (id: string) => void;
   readonly onSelectCpuSkin: (id: string) => void;
   readonly onStartBout: () => void;
@@ -34,6 +36,7 @@ export function SelectCharacterScreen({
   cpuSkin,
   muted,
   onToggleMuted,
+  onPlaySfx,
   onSelectPlayerSkin,
   onSelectCpuSkin,
   onStartBout,
@@ -68,6 +71,7 @@ export function SelectCharacterScreen({
   const meta = STEP_META[step];
 
   const goBackToP1 = () => {
+    onPlaySfx?.('menu-back');
     setStep('p1');
     setCursorIndex(lockedP1Index);
     setHoveredIndex(null);
@@ -78,6 +82,7 @@ export function SelectCharacterScreen({
     if (!picked) return;
 
     if (step === 'p1') {
+      onPlaySfx?.('menu-confirm');
       onSelectPlayerSkin(picked.id);
       setStep('cpu');
       setHoveredIndex(null);
@@ -85,6 +90,7 @@ export function SelectCharacterScreen({
     }
 
     if (picked.id === playerSkin.id) return;
+    onPlaySfx?.('menu-confirm');
     setCursorIndex(idx);
     onSelectCpuSkin(picked.id);
     if (step === 'cpu') {
@@ -98,6 +104,7 @@ export function SelectCharacterScreen({
       if (step === 'ready') return;
       const count = ROSTER.length;
       const blocked = step === 'cpu' ? lockedP1Index : -1;
+      onPlaySfx?.('menu-move');
       setHoveredIndex(null);
       setCursorIndex((curr) => {
         let next = (curr + delta + count) % count;
@@ -131,6 +138,7 @@ export function SelectCharacterScreen({
         }
         event.preventDefault();
         if (step === 'ready') {
+          onPlaySfx?.('menu-confirm');
           onStartBout();
         } else {
           confirmRosterIndex(safeCursorIndex);
@@ -138,10 +146,12 @@ export function SelectCharacterScreen({
       } else if (event.key === 'Escape' || event.key === 'Backspace') {
         event.preventDefault();
         if (step === 'p1') {
+          onPlaySfx?.('menu-back');
           onBackToTitle();
         } else if (step === 'cpu') {
           goBackToP1();
         } else {
+          onPlaySfx?.('menu-back');
           setStep('cpu');
           setCursorIndex(lockedCpuIndex);
         }
@@ -302,6 +312,7 @@ export function SelectCharacterScreen({
         className={`fight-btn${step === 'ready' ? ' fight-btn--ready' : ''}`}
         onClick={() => {
           if (step === 'ready') {
+            onPlaySfx?.('menu-confirm');
             onStartBout();
           } else {
             confirmRosterIndex(safeCursorIndex);
