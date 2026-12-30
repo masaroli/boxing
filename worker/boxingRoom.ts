@@ -13,6 +13,7 @@ const MAX_STEPS_PER_WAKEUP = 4;
 export class BoxingRoom implements DurableObject {
   private readonly core: BoxingRoomCore;
   private intervalId: ReturnType<typeof setInterval> | null = null;
+  private selectTimerId: ReturnType<typeof setInterval> | null = null;
   private lastTickAtMs = 0;
   private accumulatorMs = 0;
 
@@ -20,6 +21,8 @@ export class BoxingRoom implements DurableObject {
     this.core = new BoxingRoomCore({
       startLoop: (onTick) => this.startFixedLoop(onTick),
       stopLoop: () => this.stopFixedLoop(),
+      startSelectTimer: (onSecond) => this.startSelectCountdown(onSecond),
+      stopSelectTimer: () => this.stopSelectCountdown(),
     });
   }
 
@@ -95,5 +98,19 @@ export class BoxingRoom implements DurableObject {
       this.intervalId = null;
     }
     this.accumulatorMs = 0;
+  }
+
+  private startSelectCountdown(onSecond: () => void): void {
+    this.stopSelectCountdown();
+    this.selectTimerId = setInterval(() => {
+      onSecond();
+    }, 1000);
+  }
+
+  private stopSelectCountdown(): void {
+    if (this.selectTimerId !== null) {
+      clearInterval(this.selectTimerId);
+      this.selectTimerId = null;
+    }
   }
 }

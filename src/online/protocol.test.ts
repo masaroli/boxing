@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { ROSTER } from '../art/skins';
 import { createMatch } from '../engine/matchEngine';
 import {
   buildInviteUrl,
   generateRoomCode,
+  isValidSkinId,
   MAX_NICKNAME_LENGTH,
   normalizeRoomCode,
   parseClientMessage,
@@ -10,10 +12,13 @@ import {
   parseQueueClientMessage,
   parseQueueServerMessage,
   parseServerMessage,
+  pickContrastingSkinId,
   resolveDisplayNickname,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  ROSTER_SKIN_IDS,
   sanitizeNickname,
+  SELECT_COUNTDOWN_SECONDS,
   serializeMessage,
   type ClientMessage,
   type MatchResult,
@@ -75,18 +80,36 @@ describe('online protocol', () => {
   });
 
   describe('client message parsing', () => {
-    it('round-trips a valid sequenced 8-way + punch input message', () => {
-      const msg: ClientMessage = {
-        type: 'input',
-        seq: 12,
-        input: { moveX: -1, moveY: 1, punch: true },
-      };
-      expect(parseClientMessage(serializeMessage(msg))).toEqual(msg);
+    it('round-trips valid input, nickname, cursor, and fighter-lock messages', () => {
+      const messages: ClientMessage[] = [
+        {
+          type: 'input',
+          seq: 12,
+          input: { moveX: -1, moveY: 1, punch: true },
+        },
+        { type: 'set_nickname', nickname: 'IRON MIKE' },
+        { type: 'select_cursor', skinId: '03' },
+        { type: 'select_lock', skinId: '06' },
+      ];
+      for (const msg of messages) {
+        expect(parseClientMessage(serializeMessage(msg))).toEqual(msg);
+      }
+      expect(SELECT_COUNTDOWN_SECONDS).toBe(20);
+      expect(ROSTER_SKIN_IDS).toEqual(ROSTER.map((skin) => skin.id));
+      for (const id of ROSTER_SKIN_IDS) {
+        expect(isValidSkinId(id)).toBe(true);
+        const contrast = pickContrastingSkinId(id);
+        expect(isValidSkinId(contrast)).toBe(true);
+        expect(contrast).not.toBe(id);
+      }
     });
 
-    it('rejects malformed JSON, unknown types, and out-of-range axes', () => {
+    it('rejects malformed JSON, unknown types, invalid skin IDs, and out-of-range axes', () => {
       expect(parseClientMessage('{bad')).toBeNull();
       expect(parseClientMessage(JSON.stringify({ type: 'unknown' }))).toBeNull();
+      expect(parseClientMessage(JSON.stringify({ type: 'select_cursor', skinId: '99' }))).toBeNull();
+      expect(parseClientMessage(JSON.stringify({ type: 'select_lock', skinId: '' }))).toBeNull();
+      expect(parseClientMessage(JSON.stringify({ type: 'set_nickname', nickname: 123 }))).toBeNull();
       expect(
         parseClientMessage(
           JSON.stringify({ type: 'input', seq: -1, input: { moveX: 0, moveY: 0, punch: false } }),
@@ -112,6 +135,8 @@ describe('online protocol', () => {
         roomCode: 'ABCD',
         leftSkinId: '01',
         rightSkinId: '02',
+        leftNickname: 'MAC',
+        rightNickname: 'P2',
         leftScore: 50,
         rightScore: 12,
         outcome: { winner: 'left', reason: 'ko' },
@@ -130,10 +155,16 @@ describe('online protocol', () => {
         {
           type: 'room_state',
           roomCode: 'ABCD',
-          phase: 'playing',
+          phase: 'selecting',
           connectedSeats: ['left', 'right'],
           leftSkinId: '01',
-          rightSkinId: '02',
+          rightSkinId: '05',
+          seats: {
+            left: { connected: true, nickname: 'MAC', cursorSkinId: '01', lockedSkinId: '01' },
+            right: { connected: true, nickname: '', cursorSkinId: '05', lockedSkinId: null },
+          },
+          selectSecondsRemaining: 17,
+          opponentLeft: false,
         },
         {
           type: 'snapshot',

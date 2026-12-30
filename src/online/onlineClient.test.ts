@@ -132,6 +132,8 @@ describe('createWebSocketOnlineClient', () => {
       roomCode: 'ABCD',
       leftSkinId: '01',
       rightSkinId: '02',
+      leftNickname: 'P1',
+      rightNickname: 'P2',
       leftScore: 50,
       rightScore: 10,
       outcome: { winner: 'left', reason: 'ko' },
@@ -293,11 +295,70 @@ describe('createWebSocketOnlineClient', () => {
     sockets[2].emitServer({
       type: 'room_state',
       roomCode: 'K9M2',
-      phase: 'playing',
+      phase: 'selecting',
       connectedSeats: ['left', 'right'],
       leftSkinId: '01',
-      rightSkinId: '02',
+      rightSkinId: '05',
+      seats: {
+        left: { connected: true, nickname: 'MAC', cursorSkinId: '01', lockedSkinId: null },
+        right: { connected: true, nickname: 'TYSON', cursorSkinId: '05', lockedSkinId: null },
+      },
+      selectSecondsRemaining: 20,
+      opponentLeft: false,
     });
     expect(client.getState().quickmatchStatus).toBe('idle');
+    expect(client.getState().phase).toBe('selecting');
+    expect(client.getState().selectSecondsRemaining).toBe(20);
+    expect(client.getState().seats.left.nickname).toBe('MAC');
+  });
+
+  it('sends nickname on room open and transmits select_cursor and select_lock during selecting phase', async () => {
+    const sockets: MockWebSocket[] = [];
+    const client = createWebSocketOnlineClient({
+      baseOrigin: 'http://localhost:5173',
+      createSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    client.setNickname('MARTIN');
+    await client.joinRoom('ABCD');
+    sockets[0].emitOpen();
+    sockets[0].emitServer({
+      type: 'welcome',
+      roomCode: 'ABCD',
+      seat: 'left',
+      phase: 'waiting',
+      leftSkinId: '01',
+      rightSkinId: '05',
+    });
+
+    expect(parseClientMessage(sockets[0].sent[0])).toEqual({
+      type: 'set_nickname',
+      nickname: 'MARTIN',
+    });
+
+    sockets[0].emitServer({
+      type: 'room_state',
+      roomCode: 'ABCD',
+      phase: 'selecting',
+      connectedSeats: ['left', 'right'],
+      leftSkinId: '01',
+      rightSkinId: '05',
+      seats: {
+        left: { connected: true, nickname: 'MARTIN', cursorSkinId: '01', lockedSkinId: null },
+        right: { connected: true, nickname: '', cursorSkinId: '05', lockedSkinId: null },
+      },
+      selectSecondsRemaining: 20,
+      opponentLeft: false,
+    });
+
+    client.selectCursor('03');
+    client.lockFighter('03');
+
+    expect(parseClientMessage(sockets[0].sent[1])).toEqual({ type: 'select_cursor', skinId: '03' });
+    expect(parseClientMessage(sockets[0].sent[2])).toEqual({ type: 'select_lock', skinId: '03' });
   });
 });

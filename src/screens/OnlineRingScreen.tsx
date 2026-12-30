@@ -6,8 +6,10 @@ import type { MatchEvent } from '../engine/matchEngine';
 import { createTouchController } from '../input/touchInput';
 import { formatClock, formatOutcome } from '../matchHud';
 import type { OnlineClient } from '../online/onlineClient';
+import { resolveDisplayNickname } from '../online/protocol';
 import { RING_VIEW_SIZE } from '../renderer/pixelRenderer';
 import { useOnlineMatchSession } from '../useOnlineMatchSession';
+import { OnlineCharacterSelectScreen } from './OnlineCharacterSelectScreen';
 import { OnlineLobbyScreen } from './OnlineLobbyScreen';
 
 export interface OnlineRingScreenProps {
@@ -47,7 +49,13 @@ export function OnlineRingScreen({
     onMatchEvents,
   });
 
+  const inSelect = sessionState.phase === 'selecting';
   const inRing = sessionState.phase === 'playing' || sessionState.phase === 'ended';
+
+  // Keep onlineClient's active nickname synced with persisted player preferences
+  useEffect(() => {
+    onlineClient.setNickname(nickname);
+  }, [onlineClient, nickname]);
 
   // Initiate deep-linked ?room= join only after useOnlineMatchSession has subscribed
   useEffect(() => {
@@ -63,10 +71,31 @@ export function OnlineRingScreen({
     };
   }, [inRing, onInRingChange]);
 
-  const handleBack = () => {
+  const handleBackToMain = () => {
     onlineClient.disconnect();
     onMainScreen();
   };
+
+  const handleBackToLobby = () => {
+    onPlaySfx?.('menu-back');
+    onlineClient.disconnect();
+  };
+
+  if (inSelect) {
+    return (
+      <OnlineCharacterSelectScreen
+        sessionState={sessionState}
+        muted={muted}
+        touchEnabled={touchEnabled}
+        onToggleMuted={onToggleMuted}
+        onPlaySfx={onPlaySfx}
+        onSelectCursor={(skinId) => onlineClient.selectCursor(skinId)}
+        onLockFighter={(skinId) => onlineClient.lockFighter(skinId)}
+        onBackToLobby={handleBackToLobby}
+        onMainScreen={handleBackToMain}
+      />
+    );
+  }
 
   if (!inRing) {
     return (
@@ -92,18 +121,22 @@ export function OnlineRingScreen({
         onCancelRoom={() => {
           onlineClient.disconnect();
         }}
-        onBack={handleBack}
+        onBack={handleBackToMain}
       />
     );
   }
 
   const viewerSeat = sessionState.seat ?? 'left';
+  const leftHudName = resolveDisplayNickname(sessionState.seats.left.nickname, 'left');
+  const rightHudName = resolveDisplayNickname(sessionState.seats.right.nickname, 'right');
 
   return (
     <section className={`ring-screen${touchEnabled ? ' ring-screen--touch' : ''}`}>
       <header className="ring-hud">
         <div className="hud-side">
-          <span className="hud-tag hud-tag--p1">P1</span>
+          <span className="hud-tag hud-tag--p1 hud-tag--name" data-testid="hud-name-left">
+            {leftHudName}
+          </span>
           <strong className="hud-score-num" data-testid="score-left">
             {String(hud.leftScore).padStart(2, '0')}
           </strong>
@@ -131,7 +164,9 @@ export function OnlineRingScreen({
         </div>
 
         <div className="hud-side hud-side--right">
-          <span className="hud-tag hud-tag--cpu">P2</span>
+          <span className="hud-tag hud-tag--cpu hud-tag--name" data-testid="hud-name-right">
+            {rightHudName}
+          </span>
           <strong className="hud-score-num" data-testid="score-right">
             {String(hud.rightScore).padStart(2, '0')}
           </strong>
@@ -169,7 +204,7 @@ export function OnlineRingScreen({
               <button
                 type="button"
                 className="overlay-btn overlay-btn--primary"
-                onClick={handleBack}
+                onClick={handleBackToMain}
               >
                 MAIN SCREEN
               </button>
@@ -187,7 +222,7 @@ export function OnlineRingScreen({
                 <button
                   type="button"
                   className="overlay-btn overlay-btn--primary"
-                  onClick={handleBack}
+                  onClick={handleBackToMain}
                 >
                   MAIN SCREEN
                 </button>

@@ -4,11 +4,11 @@
 
 **Blocked by:** 02: Title Screen Online Entry, Online Lobby, Nicknames & Shareable Invite Links
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Matched players (via Private Room or Quickmatch) enter the live 2-player Character Select lobby where both fighters' cursors, avatars, locked badges, and nicknames update in real time in the Hero VS stage
-- [ ] First-to-lock claims a fighter skin on the server and disables that roster tile for the rival; if the rival was hovering the claimed fighter, the server nudges their cursor to a contrasting available fighter so mirror skins can never occur
-- [ ] Mobile two-tap selection (first tap highlights with `SELECT` pill, second tap locks) and desktop arrow-key + Enter/click controls work cleanly in online Character Select
-- [ ] Server-authoritative 20-second countdown displays in the lobby and automatically locks any unlocked player onto their currently highlighted fighter at `0`, transitioning both clients into the ring with the locked skins
-- [ ] If a rival disconnects during Character Select, the remaining player sees clear feedback (`OPPONENT LEFT`) and can return cleanly to the Online Lobby or Main Screen
-- [ ] Headless room tests and React integration tests verify live cursor sync, first-to-lock race resolution, cursor nudge, 20-second auto-lock, and rival departure handling
+- [x] Matched players (via Private Room or Quickmatch) enter the live 2-player Character Select lobby where both fighters' cursors, avatars, locked badges, and nicknames update in real time in the Hero VS stage
+- [x] First-to-lock claims a fighter skin on the server and disables that roster tile for the rival; if the rival was hovering the claimed fighter, the server nudges their cursor to a contrasting available fighter so mirror skins can never occur
+- [x] Mobile two-tap selection (first tap highlights with `SELECT` pill, second tap locks) and desktop arrow-key + Enter/click controls work cleanly in online Character Select
+- [x] Server-authoritative 20-second countdown displays in the lobby and automatically locks any unlocked player onto their currently highlighted fighter at `0`, transitioning both clients into the ring with the locked skins
+- [x] If a rival disconnects during Character Select, the remaining player sees clear feedback (`OPPONENT LEFT`) and can return cleanly to the Online Lobby or Main Screen
+- [x] Headless room tests and React integration tests verify live cursor sync, first-to-lock race resolution, cursor nudge, 20-second auto-lock, and rival departure handling

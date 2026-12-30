@@ -15,17 +15,53 @@ export const PROTOCOL_VERSION = 1 as const;
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 4;
 export const MAX_NICKNAME_LENGTH = 12;
+export const SELECT_COUNTDOWN_SECONDS = 20;
 
-export const DEFAULT_ONLINE_LEFT_SKIN_ID = '01';
-export const DEFAULT_ONLINE_RIGHT_SKIN_ID = '02';
+export const ROSTER_SKIN_IDS = ['01', '02', '03', '04', '05', '06'] as const;
+export type SkinId = (typeof ROSTER_SKIN_IDS)[number];
+export const DEFAULT_ONLINE_LEFT_SKIN_ID: SkinId = ROSTER_SKIN_IDS[0];
+export const DEFAULT_ONLINE_RIGHT_SKIN_ID: SkinId = ROSTER_SKIN_IDS[4];
 
-export type RoomPhase = 'waiting' | 'playing' | 'ended';
+const CONTRASTING_SKIN_MAP: Readonly<Record<string, string>> = {
+  '01': '05',
+  '02': '06',
+  '03': '06',
+  '04': '01',
+  '05': '01',
+  '06': '03',
+};
+
+export type RoomPhase = 'waiting' | 'selecting' | 'playing' | 'ended';
 export type RoomErrorCode = 'ROOM_NOT_FOUND' | 'ROOM_FULL' | 'INVALID_MESSAGE';
 
 export interface ProcessedInputSeqs {
   readonly left: number;
   readonly right: number;
 }
+
+export interface SeatLobbyState {
+  readonly connected: boolean;
+  readonly nickname: string;
+  readonly cursorSkinId: string;
+  readonly lockedSkinId: string | null;
+}
+
+export type RoomSeatsSnapshot = Readonly<Record<FighterSide, SeatLobbyState>>;
+
+export const EMPTY_ROOM_SEATS: RoomSeatsSnapshot = {
+  left: {
+    connected: false,
+    nickname: '',
+    cursorSkinId: DEFAULT_ONLINE_LEFT_SKIN_ID,
+    lockedSkinId: null,
+  },
+  right: {
+    connected: false,
+    nickname: '',
+    cursorSkinId: DEFAULT_ONLINE_RIGHT_SKIN_ID,
+    lockedSkinId: null,
+  },
+};
 
 /**
  * Structured terminal bout record emitted by BoxingRoom when an online match ends.
@@ -35,17 +71,32 @@ export interface MatchResult {
   readonly roomCode: string;
   readonly leftSkinId: string;
   readonly rightSkinId: string;
+  readonly leftNickname: string;
+  readonly rightNickname: string;
   readonly leftScore: number;
   readonly rightScore: number;
   readonly outcome: MatchOutcome;
   readonly durationTicks: number;
 }
 
-export type ClientMessage = {
-  readonly type: 'input';
-  readonly seq: number;
-  readonly input: PlayerInput;
-};
+export type ClientMessage =
+  | {
+      readonly type: 'input';
+      readonly seq: number;
+      readonly input: PlayerInput;
+    }
+  | {
+      readonly type: 'set_nickname';
+      readonly nickname: string;
+    }
+  | {
+      readonly type: 'select_cursor';
+      readonly skinId: string;
+    }
+  | {
+      readonly type: 'select_lock';
+      readonly skinId: string;
+    };
 
 export type QueueClientMessage = {
   readonly type: 'queue_cancel';
@@ -85,6 +136,9 @@ export type ServerMessage =
       readonly connectedSeats: readonly FighterSide[];
       readonly leftSkinId: string;
       readonly rightSkinId: string;
+      readonly seats: RoomSeatsSnapshot;
+      readonly selectSecondsRemaining: number | null;
+      readonly opponentLeft: boolean;
     }
   | {
       readonly type: 'snapshot';
@@ -105,6 +159,18 @@ export type ServerMessage =
       readonly code: RoomErrorCode;
       readonly message: string;
     };
+
+export function isValidSkinId(value: unknown): value is SkinId {
+  return typeof value === 'string' && (ROSTER_SKIN_IDS as readonly string[]).includes(value);
+}
+
+export function pickContrastingSkinId(takenSkinId: string): SkinId {
+  const mapped = CONTRASTING_SKIN_MAP[takenSkinId];
+  if (mapped && mapped !== takenSkinId && isValidSkinId(mapped)) {
+    return mapped;
+  }
+  return ROSTER_SKIN_IDS.find((id) => id !== takenSkinId) ?? DEFAULT_ONLINE_LEFT_SKIN_ID;
+}
 
 export function generateRoomCode(random: () => number = Math.random): string {
   let code = '';
@@ -198,7 +264,7 @@ export function parsePreferredSeat(value: string | null): FighterSide | undefine
 }
 
 function isRoomPhase(value: unknown): value is RoomPhase {
-  return value === 'waiting' || value === 'playing' || value === 'ended';
+  return value === 'waiting' || value === 'selecting' || value === 'playing' || value === 'ended';
 }
 
 function isRoomErrorCode(value: unknown): value is RoomErrorCode {
@@ -238,12 +304,28 @@ function isMatchStateLike(value: unknown): value is MatchState {
   );
 }
 
+function isSeatLobbyStateLike(value: unknown): value is SeatLobbyState {
+  return (
+    isRecord(value) &&
+    typeof value.connected === 'boolean' &&
+    typeof value.nickname === 'string' &&
+    isValidSkinId(value.cursorSkinId) &&
+    (value.lockedSkinId === null || isValidSkinId(value.lockedSkinId))
+  );
+}
+
+function isRoomSeatsSnapshotLike(value: unknown): value is RoomSeatsSnapshot {
+  return isRecord(value) && isSeatLobbyStateLike(value.left) && isSeatLobbyStateLike(value.right);
+}
+
 function isMatchResultLike(value: unknown): value is MatchResult {
   return (
     isRecord(value) &&
     typeof value.roomCode === 'string' &&
     typeof value.leftSkinId === 'string' &&
     typeof value.rightSkinId === 'string' &&
+    typeof value.leftNickname === 'string' &&
+    typeof value.rightNickname === 'string' &&
     typeof value.leftScore === 'number' &&
     typeof value.rightScore === 'number' &&
     isNonNegativeInt(value.durationTicks) &&
@@ -268,22 +350,43 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   const parsed = parseVersionedEnvelope(raw);
   if (!parsed) return null;
 
-  if (parsed.type === 'input') {
-    if (!isNonNegativeInt(parsed.seq) || !isRecord(parsed.input)) {
-      return null;
+  switch (parsed.type) {
+    case 'input': {
+      if (!isNonNegativeInt(parsed.seq) || !isRecord(parsed.input)) {
+        return null;
+      }
+      const { moveX, moveY, punch } = parsed.input;
+      if (!isAxis(moveX) || !isAxis(moveY) || typeof punch !== 'boolean') {
+        return null;
+      }
+      return {
+        type: 'input',
+        seq: parsed.seq,
+        input: { moveX, moveY, punch },
+      };
     }
-    const { moveX, moveY, punch } = parsed.input;
-    if (!isAxis(moveX) || !isAxis(moveY) || typeof punch !== 'boolean') {
-      return null;
-    }
-    return {
-      type: 'input',
-      seq: parsed.seq,
-      input: { moveX, moveY, punch },
-    };
-  }
 
-  return null;
+    case 'set_nickname':
+      if (typeof parsed.nickname === 'string') {
+        return { type: 'set_nickname', nickname: parsed.nickname };
+      }
+      return null;
+
+    case 'select_cursor':
+      if (isValidSkinId(parsed.skinId)) {
+        return { type: 'select_cursor', skinId: parsed.skinId };
+      }
+      return null;
+
+    case 'select_lock':
+      if (isValidSkinId(parsed.skinId)) {
+        return { type: 'select_lock', skinId: parsed.skinId };
+      }
+      return null;
+
+    default:
+      return null;
+  }
 }
 
 export function parseServerMessage(raw: string): ServerMessage | null {
@@ -319,7 +422,10 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         Array.isArray(parsed.connectedSeats) &&
         parsed.connectedSeats.every(isFighterSide) &&
         typeof parsed.leftSkinId === 'string' &&
-        typeof parsed.rightSkinId === 'string'
+        typeof parsed.rightSkinId === 'string' &&
+        isRoomSeatsSnapshotLike(parsed.seats) &&
+        (parsed.selectSecondsRemaining === null || isNonNegativeInt(parsed.selectSecondsRemaining)) &&
+        typeof parsed.opponentLeft === 'boolean'
       ) {
         return {
           type: 'room_state',
@@ -328,6 +434,9 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           connectedSeats: parsed.connectedSeats,
           leftSkinId: parsed.leftSkinId,
           rightSkinId: parsed.rightSkinId,
+          seats: parsed.seats,
+          selectSecondsRemaining: parsed.selectSecondsRemaining,
+          opponentLeft: parsed.opponentLeft,
         };
       }
       return null;
