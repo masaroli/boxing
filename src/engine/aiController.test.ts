@@ -56,16 +56,16 @@ describe('aiController', () => {
     }
   });
 
-  it('respects the strict unblocked guard boundary (< 4.5px gap) so AI does not treat blocked edge angles as open', () => {
+  it('respects the strict unblocked guard boundary so AI does not treat blocked edge angles as open', () => {
     let match = createMatch({ seed: 10 });
-    // 3 ticks up = 4.5px offset -> arm hits exact inclusive glove boundary (4.5px), must NOT count as aligned
-    for (let i = 0; i < 3; i++) {
+    // 4 ticks up = 6px offset -> arm still hits defender's resting glove (<= 6.5px tolerance), must NOT count as aligned
+    for (let i = 0; i < 4; i++) {
       match = stepMatch(match, { moveX: 0, moveY: -1, punch: false }, IDLE_INPUT).state;
     }
     expect(isAlignedThroughGuard(match.left, match.right)).toBe(false);
 
-    // 3 more ticks up = 9px offset -> arm goes dead center between defender's gloves
-    for (let i = 0; i < 3; i++) {
+    // 5 more ticks up = 13.5px offset -> arm goes dead center between defender's wide gloves
+    for (let i = 0; i < 5; i++) {
       match = stepMatch(match, { moveX: 0, moveY: -1, punch: false }, IDLE_INPUT).state;
     }
     expect(isAlignedThroughGuard(match.left, match.right)).toBe(true);

@@ -27,10 +27,11 @@ export function App() {
   const { canvasRef, difficulty, hud, integerScale, resetMatch, setDifficulty } = useMatchSession();
   const displayWidth = ARENA_WIDTH * integerScale;
   const displayHeight = ARENA_HEIGHT * integerScale;
+  const chromeWidth = Math.max(360, displayWidth);
 
   return (
     <main className="arcade-shell">
-      <div className="difficulty-bar" role="group" aria-label="AI Difficulty" style={{ width: displayWidth }}>
+      <div className="difficulty-bar" role="group" aria-label="AI Difficulty" style={{ width: chromeWidth }}>
         <span className="difficulty-label">CPU AI:</span>
         <div className="difficulty-buttons">
           {DIFFICULTIES.map((tier) => (
@@ -50,7 +51,7 @@ export function App() {
         </div>
       </div>
 
-      <header className="hud" style={{ width: displayWidth }}>
+      <header className="hud" style={{ width: chromeWidth }}>
         <div className="hud-score">
           <span className="hud-label">P1</span>
           <strong data-testid="score-left">{hud.leftScore}</strong>

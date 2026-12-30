@@ -91,7 +91,8 @@ function advanceAndLand(
 }
 
 describe('matchEngine', () => {
-  it('initializes a 1:00 bout with both boxers inside the ring at 0-0 and moves in 8 directions clamped to ring bounds', () => {
+  it('initializes a 1:00 bout inside a square ring with both boxers at 0-0 and moves in 8 directions clamped to ring bounds', () => {
+    expect(RING_BOUNDS.right - RING_BOUNDS.left).toBe(RING_BOUNDS.bottom - RING_BOUNDS.top);
     const initial = createMatch({ seed: 42 });
 
     expect(initial.ticksRemaining).toBe(ROUND_DURATION_TICKS);
@@ -126,8 +127,13 @@ describe('matchEngine', () => {
     expect(state.left.facing).toBe(1);
     expect(state.right.facing).toBe(-1);
 
-    // Slip down below the opponent (vertically clear) and circle around to the right side of the ring
-    state = stepTicks(state, 20, { moveX: 0, moveY: 1, punch: false }).state;
+    // Slipping down only 18 ticks (27px < 32px wide shoulder span) is still blocked by the opponent
+    const partialSlip = stepTicks(state, 18, { moveX: 0, moveY: 1, punch: false }).state;
+    const blockedPass = stepTicks(partialSlip, 50, { moveX: 1, moveY: 0, punch: false }).state;
+    expect(blockedPass.left.x).toBeLessThan(blockedPass.right.x);
+
+    // Clearing the full wide shoulder span (26 ticks = 39px >= 32px) lets P1 circle behind and switch sides
+    state = stepTicks(state, 26, { moveX: 0, moveY: 1, punch: false }).state;
     state = stepTicks(state, 85, { moveX: 1, moveY: 0, punch: false }).state;
 
     // P1 ('left') is now to the right of P2 ('right'), so both fighters automatically flipped facing!
@@ -198,10 +204,10 @@ describe('matchEngine', () => {
   });
 
   it('resolves simultaneous punches symmetrically for both clean trades and glove-to-glove clashes', () => {
-    // 1) Simultaneous glove-to-glove clash at dy = 0, dx = 42 -> both clamp symmetrically at midpoint
+    // 1) Simultaneous glove-to-glove clash at dy = 0, dx = 41 -> both clamp symmetrically at midpoint
     let clashState = stepTicks(
       createMatch({ seed: 15 }),
-      14,
+      5,
       { moveX: 1, moveY: 0, punch: false },
       { moveX: -1, moveY: 0, punch: false },
     ).state;
@@ -359,7 +365,7 @@ describe('matchEngine', () => {
   it('knocks opponents ~18px+ back and snaps them across the centerline (top arm -> down, bottom arm -> up) for Atari 2600 rope ping-pong combos', () => {
     // 1) Left boxer ABOVE right boxer -> BOTTOM arm (right) lands a 1pt jab -> knocks right ~18px back (+x) and UP (-y)
     let upSnapState = stepTicks(createMatch({ seed: 41 }), 6, { moveX: 0, moveY: -1, punch: false }).state;
-    upSnapState = stepTicks(upSnapState, 34, { moveX: 1, moveY: 0, punch: false }).state;
+    upSnapState = stepTicks(upSnapState, 15, { moveX: 1, moveY: 0, punch: false }).state;
     const rightBeforeUpSnap = { x: upSnapState.right.x, y: upSnapState.right.y };
 
     const upSnapHit = throwAndSettle(upSnapState, 'left');
@@ -371,7 +377,7 @@ describe('matchEngine', () => {
 
     // 2) Left boxer BELOW right boxer -> TOP arm (left) lands -> knocks right ~18px back (+x) and DOWN (+y)
     let downSnapState = stepTicks(createMatch({ seed: 42 }), 6, { moveX: 0, moveY: 1, punch: false }).state;
-    downSnapState = stepTicks(downSnapState, 34, { moveX: 1, moveY: 0, punch: false }).state;
+    downSnapState = stepTicks(downSnapState, 15, { moveX: 1, moveY: 0, punch: false }).state;
     const rightBeforeDownSnap = { x: downSnapState.right.x, y: downSnapState.right.y };
 
     const downSnapHit = throwAndSettle(downSnapState, 'left');
@@ -473,7 +479,7 @@ describe('matchEngine', () => {
   it('auto-selects left or right arm from vertical alignment and scores 1pt at long jab range vs 2pt at close power range', () => {
     let state = createMatch({ seed: 7 });
     state = stepTicks(state, 6, { moveX: 0, moveY: -1, punch: false }).state;
-    state = stepTicks(state, 34, { moveX: 1, moveY: 0, punch: false }).state;
+    state = stepTicks(state, 15, { moveX: 1, moveY: 0, punch: false }).state;
 
     const jab = throwAndSettle(state, 'left');
     state = jab.state;

@@ -63,9 +63,15 @@ function drawBoxer(
 
   const bodyColor = isStunned && fighter.hitStunTicks % 2 === 1 ? '#ffffff' : palette.body;
 
-  // Top-down shoulders/torso
+  // Wide top-down shoulders/torso
+  const torsoHalfHeight = SHOULDER_OFFSET_Y + 2;
   ctx.fillStyle = bodyColor;
-  ctx.fillRect(cx - TORSO_HALF_WIDTH, cy - 11, TORSO_HALF_WIDTH * 2, 22);
+  ctx.fillRect(
+    cx - TORSO_HALF_WIDTH,
+    cy - torsoHalfHeight,
+    TORSO_HALF_WIDTH * 2,
+    torsoHalfHeight * 2,
+  );
 
   const arms = getArmOrientation(fighter.facing);
   const topReach = getGloveReach(fighter, arms.top, opponent);
@@ -75,9 +81,9 @@ function drawBoxer(
     const startX = cx + facing * 2;
     const endX = cx + facing * Math.round(reach);
     const minX = Math.min(startX, endX);
-    const width = Math.max(4, Math.abs(endX - startX));
+    const width = Math.max(5, Math.abs(endX - startX));
     ctx.fillStyle = bodyColor;
-    ctx.fillRect(minX, shoulderY - 2, width, 4);
+    ctx.fillRect(minX, shoulderY - 2, width, 5);
 
     ctx.fillStyle = palette.glove;
     ctx.fillRect(
@@ -93,7 +99,7 @@ function drawBoxer(
 
   // Head
   ctx.fillStyle = isStunned ? '#fca5a5' : palette.head;
-  ctx.fillRect(cx - 4, cy - 4, 8, 8);
+  ctx.fillRect(cx - 5, cy - 5, 10, 10);
 }
 
 function drawRopes(ctx: CanvasRenderingContext2D, effects: RingEffectsState): void {

@@ -3,30 +3,31 @@ export const ROUND_DURATION_SECONDS = 60;
 export const ROUND_DURATION_TICKS = TICK_RATE * ROUND_DURATION_SECONDS;
 export const KO_SCORE = 50;
 
-export const ARENA_WIDTH = 320;
-export const ARENA_HEIGHT = 180;
+export const ARENA_WIDTH = 200;
+export const ARENA_HEIGHT = 200;
 
 export const RING_BOUNDS = {
-  left: 48,
-  right: 272,
-  top: 28,
-  bottom: 152,
+  left: 22,
+  right: 178,
+  top: 22,
+  bottom: 178,
 } as const;
 
-export const FIGHTER_RADIUS = 10;
+export const FIGHTER_RADIUS = 11;
+export const FIGHTER_VERTICAL_RADIUS = 16;
 export const MIN_FIGHTER_SEPARATION = FIGHTER_RADIUS * 2 + 2;
-export const MIN_VERTICAL_SEPARATION = 22;
-export const SHOULDER_OFFSET_Y = 9;
-export const RESTING_GLOVE_REACH = 10;
-export const FULL_PUNCH_REACH = 29;
-export const GLOVE_HALF_SIZE = 3;
-export const TORSO_HALF_WIDTH = 6;
+export const MIN_VERTICAL_SEPARATION = 32;
+export const SHOULDER_OFFSET_Y = 13;
+export const RESTING_GLOVE_REACH = 11;
+export const FULL_PUNCH_REACH = 30;
+export const GLOVE_HALF_SIZE = 4;
+export const TORSO_HALF_WIDTH = 7;
 
 export const PLAYABLE_BOUNDS = {
   minX: RING_BOUNDS.left + FIGHTER_RADIUS,
   maxX: RING_BOUNDS.right - FIGHTER_RADIUS,
-  minY: RING_BOUNDS.top + FIGHTER_RADIUS,
-  maxY: RING_BOUNDS.bottom - FIGHTER_RADIUS,
+  minY: RING_BOUNDS.top + FIGHTER_VERTICAL_RADIUS,
+  maxY: RING_BOUNDS.bottom - FIGHTER_VERTICAL_RADIUS,
 } as const;
 
 const CARDINAL_SPEED = 1.5;
@@ -37,16 +38,16 @@ const PUNCH_ACTIVE_TICKS = 4;
 const PUNCH_RECOVER_TICKS = 7;
 const PUNCH_COOLDOWN_TICKS = 4;
 
-export const POWER_PUNCH_MAX_RANGE = 26;
-export const JAB_MAX_RANGE = 38;
-export const GLOVE_BLOCK_TOLERANCE_Y = 4.5;
-const HEAD_HIT_TOLERANCE_Y = 11;
+export const POWER_PUNCH_MAX_RANGE = 28;
+export const JAB_MAX_RANGE = 40;
+export const GLOVE_BLOCK_TOLERANCE_Y = 6.5;
+const HEAD_HIT_TOLERANCE_Y = 13;
 
 const KNOCKBACK_SLIDE_TICKS = 6;
 const JAB_KNOCKBACK_VX = 3.0; // 18px back over 6 ticks
-const JAB_KNOCKBACK_VY = 2.0; // 12px inward snap over 6 ticks
+const JAB_KNOCKBACK_VY = 2.75; // 16.5px inward snap over 6 ticks
 const POWER_KNOCKBACK_VX = 4.0; // 24px back over 6 ticks
-const POWER_KNOCKBACK_VY = 2.5; // 15px inward snap over 6 ticks
+const POWER_KNOCKBACK_VY = 3.25; // 19.5px inward snap over 6 ticks
 const JAB_HIT_STUN_TICKS = 7;
 const POWER_HIT_STUN_TICKS = 11;
 const ROPE_REBOUND_DISTANCE = 2;
@@ -284,7 +285,7 @@ export function createMatch(options?: { seed?: number }): MatchState {
     left: {
       side: 'left',
       facing: 1,
-      x: 118,
+      x: 72,
       y: centerY,
       score: 0,
       hitStreak: 0,
@@ -298,7 +299,7 @@ export function createMatch(options?: { seed?: number }): MatchState {
     right: {
       side: 'right',
       facing: -1,
-      x: 202,
+      x: 128,
       y: centerY,
       score: 0,
       hitStreak: 0,

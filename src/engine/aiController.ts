@@ -40,9 +40,9 @@ interface DifficultyProfile {
 const PROFILES: Record<AiDifficulty, DifficultyProfile> = {
   easy: {
     thinkIntervalTicks: 18,
-    idealMinDx: 28,
-    idealMaxDx: 36,
-    targetOffsetY: 7,
+    idealMinDx: 30,
+    idealMaxDx: 38,
+    targetOffsetY: 10,
     aimMistakeChance: 0.45,
     cleanPunchChance: 0.38,
     sloppyPunchChance: 0.16,
@@ -57,8 +57,8 @@ const PROFILES: Record<AiDifficulty, DifficultyProfile> = {
   },
   normal: {
     thinkIntervalTicks: 7,
-    idealMinDx: 24,
-    idealMaxDx: 33,
+    idealMinDx: 26,
+    idealMaxDx: 35,
     targetOffsetY: SHOULDER_OFFSET_Y,
     aimMistakeChance: 0.14,
     cleanPunchChance: 0.62,
@@ -74,7 +74,7 @@ const PROFILES: Record<AiDifficulty, DifficultyProfile> = {
   },
   hard: {
     thinkIntervalTicks: 3,
-    idealMinDx: 22,
+    idealMinDx: 24,
     idealMaxDx: POWER_PUNCH_MAX_RANGE - 1,
     targetOffsetY: SHOULDER_OFFSET_Y,
     aimMistakeChance: 0,
@@ -150,10 +150,10 @@ function chooseRopeEscapeY(selfY: number, opponentY: number): AxisInput {
   const roomBelow = PLAYABLE_BOUNDS.maxY - selfY;
   const awayFromOpponent: AxisInput = selfY >= opponentY ? 1 : -1;
 
-  if (awayFromOpponent === 1 && roomBelow >= 18) {
+  if (awayFromOpponent === 1 && roomBelow >= 24) {
     return 1;
   }
-  if (awayFromOpponent === -1 && roomAbove >= 18) {
+  if (awayFromOpponent === -1 && roomAbove >= 24) {
     return -1;
   }
   return roomBelow >= roomAbove ? 1 : -1;
