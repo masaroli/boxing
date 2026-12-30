@@ -77,6 +77,12 @@ export function OnlineRingScreen({
         onChangeNickname={onChangeNickname}
         onToggleMuted={onToggleMuted}
         onPlaySfx={onPlaySfx}
+        onQuickmatch={() => {
+          onlineClient.startQuickmatch();
+        }}
+        onCancelQuickmatch={() => {
+          onlineClient.cancelQuickmatch();
+        }}
         onCreateRoom={() => {
           void onlineClient.createRoom();
         }}

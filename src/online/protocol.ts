@@ -47,6 +47,28 @@ export type ClientMessage = {
   readonly input: PlayerInput;
 };
 
+export type QueueClientMessage = {
+  readonly type: 'queue_cancel';
+};
+
+export type QueueErrorCode = 'MATCHMAKING_FAILED';
+
+export type QueueServerMessage =
+  | {
+      readonly type: 'queued';
+      readonly position: number;
+    }
+  | {
+      readonly type: 'matched';
+      readonly roomCode: string;
+      readonly seat: FighterSide;
+    }
+  | {
+      readonly type: 'queue_error';
+      readonly code: QueueErrorCode;
+      readonly message: string;
+    };
+
 export type ServerMessage =
   | {
       readonly type: 'welcome';
@@ -145,7 +167,9 @@ export function buildInviteUrl(origin: string, pathname: string, roomCode: strin
   return url.toString();
 }
 
-export function serializeMessage(message: ClientMessage | ServerMessage): string {
+export function serializeMessage(
+  message: ClientMessage | ServerMessage | QueueClientMessage | QueueServerMessage,
+): string {
   return JSON.stringify({ v: PROTOCOL_VERSION, ...message });
 }
 
@@ -342,6 +366,58 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           code: parsed.code,
           message: parsed.message,
         };
+      }
+      return null;
+
+    default:
+      return null;
+  }
+}
+
+export function parseQueueClientMessage(raw: string): QueueClientMessage | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || !isValidVersion(parsed.v)) return null;
+  if (parsed.type === 'queue_cancel') {
+    return { type: 'queue_cancel' };
+  }
+  return null;
+}
+
+export function parseQueueServerMessage(raw: string): QueueServerMessage | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || !isValidVersion(parsed.v) || typeof parsed.type !== 'string') {
+    return null;
+  }
+
+  switch (parsed.type) {
+    case 'queued':
+      if (isNonNegativeInt(parsed.position) && parsed.position >= 1) {
+        return { type: 'queued', position: parsed.position };
+      }
+      return null;
+
+    case 'matched':
+      if (typeof parsed.roomCode === 'string' && isFighterSide(parsed.seat)) {
+        const normalized = normalizeRoomCode(parsed.roomCode);
+        if (normalized) {
+          return { type: 'matched', roomCode: normalized, seat: parsed.seat };
+        }
+      }
+      return null;
+
+    case 'queue_error':
+      if (parsed.code === 'MATCHMAKING_FAILED' && typeof parsed.message === 'string') {
+        return { type: 'queue_error', code: parsed.code, message: parsed.message };
       }
       return null;
 

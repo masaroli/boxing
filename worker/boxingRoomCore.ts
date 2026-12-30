@@ -78,7 +78,7 @@ export class BoxingRoomCore {
     return true;
   }
 
-  connect(socket: RoomSocket): FighterSide | null {
+  connect(socket: RoomSocket, preferredSeat?: FighterSide): FighterSide | null {
     if (!this.created) {
       this.sendErrorAndClose(
         socket,
@@ -89,7 +89,7 @@ export class BoxingRoomCore {
       return null;
     }
 
-    const seat = this.claimAvailableSeat(socket);
+    const seat = this.claimAvailableSeat(socket, preferredSeat);
     if (!seat) {
       this.sendErrorAndClose(
         socket,
@@ -175,9 +175,16 @@ export class BoxingRoomCore {
     this.pendingEvents = [];
   }
 
-  private claimAvailableSeat(socket: RoomSocket): FighterSide | null {
+  private claimAvailableSeat(
+    socket: RoomSocket,
+    preferredSeat?: FighterSide,
+  ): FighterSide | null {
     if (this.phase !== 'waiting') return null;
 
+    if (preferredSeat && this.seats[preferredSeat] === null) {
+      this.seats[preferredSeat] = createSeatSlot(socket);
+      return preferredSeat;
+    }
     if (this.seats.left === null) {
       this.seats.left = createSeatSlot(socket);
       return 'left';

@@ -1,18 +1,20 @@
 import {
-  generateRoomCode,
   normalizeRoomCode,
   serializeMessage,
 } from '../src/online/protocol';
 import { ROOM_NOT_FOUND_CLOSE_CODE } from './boxingRoomCore';
+import { allocateBoxingRoom } from './roomAllocation';
 
 export { BoxingRoom } from './boxingRoom';
+export { MatchmakingQueue } from './matchmakingQueue';
 
 export interface Env {
   readonly BOXING_ROOM: DurableObjectNamespace;
+  readonly MATCHMAKING_QUEUE: DurableObjectNamespace;
   readonly ASSETS: Fetcher;
 }
 
-const MAX_ROOM_CODE_ATTEMPTS = 5;
+const GLOBAL_QUEUE_ID = 'global';
 
 function decodeRoomCodeParam(rawParam: string): string | null {
   try {
@@ -44,22 +46,27 @@ export default {
 
     // POST /api/rooms — allocate a unique 4-character room code and initialize its BoxingRoom DO
     if (request.method === 'POST' && url.pathname === '/api/rooms') {
-      for (let attempt = 0; attempt < MAX_ROOM_CODE_ATTEMPTS; attempt++) {
-        const roomCode = generateRoomCode();
-        const stub = env.BOXING_ROOM.get(env.BOXING_ROOM.idFromName(roomCode));
-        const initRes = await stub.fetch('https://room/init', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ roomCode }),
-        });
-        await initRes.body?.cancel();
-        if (initRes.status === 201) {
-          return Response.json({ roomCode }, { status: 201 });
-        }
+      const roomCode = await allocateBoxingRoom(env.BOXING_ROOM);
+      if (roomCode) {
+        return Response.json({ roomCode }, { status: 201 });
       }
       return Response.json(
         { error: 'ROOM_ALLOCATION_FAILED', message: 'Unable to allocate room code.' },
         { status: 503 },
+      );
+    }
+
+    // GET /ws/quickmatch — join the singleton FIFO MatchmakingQueue DO
+    if (url.pathname === '/ws/quickmatch') {
+      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+        return new Response('Expected WebSocket upgrade.', { status: 426 });
+      }
+      const stub = env.MATCHMAKING_QUEUE.get(env.MATCHMAKING_QUEUE.idFromName(GLOBAL_QUEUE_ID));
+      return stub.fetch(
+        new Request('https://queue/ws', {
+          method: 'GET',
+          headers: request.headers,
+        }),
       );
     }
 
@@ -73,9 +80,14 @@ export default {
       if (!code) {
         return rejectWebSocketNotFound();
       }
+      const seatParam = url.searchParams.get('seat');
+      const targetPath =
+        seatParam === 'left' || seatParam === 'right'
+          ? `https://room/ws?seat=${seatParam}`
+          : 'https://room/ws';
       const stub = env.BOXING_ROOM.get(env.BOXING_ROOM.idFromName(code));
       return stub.fetch(
-        new Request('https://room/ws', {
+        new Request(targetPath, {
           method: 'GET',
           headers: request.headers,
         }),

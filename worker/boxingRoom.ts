@@ -74,7 +74,10 @@ export class BoxingRoom implements DurableObject {
       server.addEventListener('close', handleClose);
       server.addEventListener('error', handleClose);
 
-      this.core.connect(adapter);
+      const seatParam = url.searchParams.get('seat');
+      const preferredSeat =
+        seatParam === 'left' || seatParam === 'right' ? seatParam : undefined;
+      this.core.connect(adapter, preferredSeat);
 
       return new Response(null, {
         status: 101,
