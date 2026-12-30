@@ -1,6 +1,8 @@
 // Structured cosmetic boxer schema + 6 predefined palette-swappable skins.
 // Every color ramp is a 5-step indexed progression: [outline, shadow, mid, light, highlight].
 
+import { channels, hex } from './frame';
+
 export type ColorRamp = readonly [
   outline: string,
   shadow: string,
@@ -102,10 +104,10 @@ export const ROSTER: readonly BoxerCosmetic[] = [
 ];
 
 function hueOf(hexColor: string): number {
-  const v = hexColor.replace('#', '');
-  const r = parseInt(v.slice(0, 2), 16) / 255;
-  const g = parseInt(v.slice(2, 4), 16) / 255;
-  const b = parseInt(v.slice(4, 6), 16) / 255;
+  const [rc, gc, bc] = channels(hex(hexColor));
+  const r = rc / 255;
+  const g = gc / 255;
+  const b = bc / 255;
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const d = max - min;

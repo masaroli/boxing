@@ -36,11 +36,14 @@ export interface HudSnapshot {
 }
 
 function toHudSnapshot(state: MatchState, effects: RingEffectsState): HudSnapshot {
+  // Hold the KO result overlay until the brief KO impact hit-stop completes so the punch freeze reads clearly
+  const showOutcome =
+    state.outcome?.reason === 'ko' && effects.hitStopTicks > 0 ? null : state.outcome;
   return {
     leftScore: state.left.score,
     rightScore: state.right.score,
     displaySeconds: Math.ceil(state.ticksRemaining / TICK_RATE),
-    outcome: state.outcome,
+    outcome: showOutcome,
     callout: effects.callout
       ? { label: effects.callout.label, color: effects.callout.color }
       : null,
@@ -174,9 +177,16 @@ export function useMatchSession(renderSkins: PixelRenderOptions = DEFAULT_RENDER
           aiRef.current = aiStep.nextAiState;
           const result = stepMatch(current, p1Input, aiStep.input);
           matchRef.current = result.state;
-          effectsRef.current = stepRingEffects(effectsRef.current, result.events);
+          effectsRef.current = stepRingEffects(effectsRef.current, result.events, {
+            left: { x: result.state.left.x, y: result.state.left.y },
+            right: { x: result.state.right.x, y: result.state.right.y },
+          });
           if (effectsRef.current.hitStopTicks > prevHitStop) {
-            hitStopSnapshotRef.current = result.state;
+            // On KO, freeze the decisive impact pose BEFORE the opponent collapses flat onto the mat
+            hitStopSnapshotRef.current =
+              result.state.outcome?.reason === 'ko'
+                ? { ...result.state, outcome: null }
+                : result.state;
           } else if (effectsRef.current.hitStopTicks === 0) {
             hitStopSnapshotRef.current = null;
           }

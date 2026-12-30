@@ -48,6 +48,10 @@ describe('stepRingEffects', () => {
       { kind: 'power', x: 110, y: 102, ticksRemaining: SPARK_TTL_TICKS },
     ]);
     expect(afterPower.hitFlashTicks.right).toBeGreaterThan(afterJab.hitFlashTicks.right);
+    // Odd flash counts ensure both jab and power punches flash white immediately on tick 0 of impact
+    expect(afterJab.hitFlashTicks.right % 2).toBe(1);
+    expect(afterPower.hitFlashTicks.right % 2).toBe(1);
+    expect(afterPower.powerPunchTicks.left).toBeGreaterThan(0);
     expect(afterPower.shakeTicks).toBeGreaterThan(0);
     expect(afterPower.shakeIntensity).toBeGreaterThan(0);
     expect(afterPower.hitStopTicks).toBeGreaterThan(0);
@@ -59,8 +63,26 @@ describe('stepRingEffects', () => {
     }
     expect(state.sparks).toHaveLength(0);
     expect(state.hitFlashTicks.right).toBe(0);
+    expect(state.powerPunchTicks.left).toBe(0);
     expect(state.shakeTicks).toBe(0);
     expect(state.hitStopTicks).toBe(0);
+  });
+
+  it('advances walk animation monotonically in all directions including diagonal up-right', () => {
+    let fx = stepRingEffects(EMPTY_RING_EFFECTS, [], {
+      left: { x: 70, y: 100 },
+      right: { x: 130, y: 100 },
+    });
+    expect(fx.walk.left.isWalking).toBe(false);
+
+    // Diagonal (+x, -y) where x + y stays constant still advances walk phase cleanly
+    fx = stepRingEffects(fx, [], {
+      left: { x: 71.0625, y: 98.9375 },
+      right: { x: 130, y: 100 },
+    });
+    expect(fx.walk.left.isWalking).toBe(true);
+    expect(fx.walk.left.phase).toBeGreaterThan(0);
+    expect(fx.walk.right.isWalking).toBe(false);
   });
 
   it('triggers block spark and defender block-flash without triggering hit-flash or heavy shake', () => {

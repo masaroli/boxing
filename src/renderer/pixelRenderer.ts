@@ -2,15 +2,16 @@
 // Zero gameplay logic or state mutation lives here.
 
 import { drawBoxer, type ArmSide, type BoxerRig, type FlashMode } from '../art/boxerSprites';
+import { drawBatmanCallout, drawHitSpark } from '../art/combatVfx';
 import { Frame } from '../art/frame';
-import { drawBatmanCallout, drawHitSpark, drawRingBackground } from '../art/ringArt';
+import { drawRingBackground } from '../art/ringArt';
 import { pickContrastingOpponent, ROSTER, type BoxerCosmetic } from '../art/skins';
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
   getArmOrientation,
   getGloveReach,
-  POWER_PUNCH_MAX_RANGE,
+  isPowerPunchRange,
   TICK_RATE,
   type FighterSide,
   type FighterState,
@@ -51,6 +52,10 @@ function buildFighterRig(
   effects: RingEffectsState,
   side: FighterSide,
 ): BoxerRig {
+  const isHitFlash = effects.hitFlashTicks[side] > 0 && effects.hitFlashTicks[side] % 2 === 1;
+  const isBlockFlash = effects.blockFlashTicks[side] > 0;
+  const flash: FlashMode = isHitFlash ? 'hit' : isBlockFlash ? 'block' : 'none';
+
   const isKoLoser = state.outcome?.reason === 'ko' && state.outcome.winner !== side;
   if (isKoLoser) {
     return {
@@ -60,7 +65,7 @@ function buildFighterRig(
       headShift: 0,
       gloveSpread: 0,
       bodyShift: 0,
-      flash: effects.hitFlashTicks[side] > 0 && effects.hitFlashTicks[side] % 2 === 1 ? 'hit' : 'none',
+      flash,
       ko: true,
     };
   }
@@ -69,21 +74,16 @@ function buildFighterRig(
   const baseTopReach = getGloveReach(fighter, arms.top, opponent);
   const baseBottomReach = getGloveReach(fighter, arms.bottom, opponent);
 
-  // Deterministic breathing & footwork bob derived purely from simulation tick + ring position
+  const walkVisual = effects.walk[side];
+  const isWalking = walkVisual.isWalking && fighter.punch === null && fighter.hitStunTicks === 0;
   const phaseOffset = side === 'left' ? 0 : 1.7;
-  const strideWave = Math.sin((state.tick / TICK_RATE) * 5.2 + (fighter.x + fighter.y) * 0.14 + phaseOffset);
-  const guardBob = fighter.punch === null && fighter.hitStunTicks === 0 ? Math.round(strideWave * 0.85) : 0;
 
-  let topReach = baseTopReach + (fighter.punch?.arm === arms.top ? 0 : guardBob);
-  let bottomReach = baseBottomReach + (fighter.punch?.arm === arms.bottom ? 0 : -guardBob);
+  let topReach = baseTopReach;
+  let bottomReach = baseBottomReach;
   let twist: ArmSide | null = null;
   let headShift = 0;
-  let gloveSpread = fighter.punch === null ? Math.round((Math.sin(state.tick * 0.09 + phaseOffset) + 1) * 0.5) : 0;
+  let gloveSpread = 0;
   let bodyShift = 0;
-
-  const isHitFlash = effects.hitFlashTicks[side] > 0 && effects.hitFlashTicks[side] % 2 === 1;
-  const isBlockFlash = effects.blockFlashTicks[side] > 0;
-  const flash: FlashMode = isHitFlash ? 'hit' : isBlockFlash ? 'block' : 'none';
 
   if (fighter.hitStunTicks > 0) {
     // Pulled-back recoil posture
@@ -100,23 +100,42 @@ function buildFighterRig(
     gloveSpread = -1;
   } else if (fighter.punch) {
     const activeArmSide: ArmSide = fighter.punch.arm === arms.top ? 'top' : 'bottom';
-    const distance = Math.hypot(opponent.x - fighter.x, opponent.y - fighter.y);
-    const isClosePower = distance <= POWER_PUNCH_MAX_RANGE + 4;
+    // Canonical simulation power-range rule + latched power-hit event so knockback never drops the pose
+    const isPower =
+      effects.powerPunchTicks[side] > 0 || isPowerPunchRange(fighter, opponent);
 
     if (fighter.punch.phase === 'windup') {
       headShift = -1;
       twist = activeArmSide === 'top' ? 'bottom' : 'top';
     } else if (fighter.punch.phase === 'active') {
       headShift = 1;
-      if (isClosePower) {
+      if (isPower) {
         twist = activeArmSide;
         bodyShift = 2;
       }
     } else {
-      // Recovering arm
       headShift = 0;
-      bodyShift = isClosePower ? 1 : 0;
+      if (isPower) {
+        twist = activeArmSide;
+        bodyShift = 1;
+      }
     }
+  } else if (isWalking) {
+    // Distinct 8-way footwork cadence: monotonic walk phase drives alternating shoulder sway & guard pump
+    const stride = Math.sin(walkVisual.phase);
+    const pump = Math.round(stride * 1.6);
+    topReach = baseTopReach + pump;
+    bottomReach = baseBottomReach - pump;
+    twist = stride >= 0 ? 'top' : 'bottom';
+    bodyShift = 1;
+    gloveSpread = 0;
+  } else {
+    // Calm idle stance breathing
+    const breath = Math.sin((state.tick / TICK_RATE) * 4.5 + phaseOffset);
+    const guardBob = Math.round(breath * 0.75);
+    topReach = baseTopReach + guardBob;
+    bottomReach = baseBottomReach - guardBob;
+    gloveSpread = breath > 0.2 ? 1 : 0;
   }
 
   return {

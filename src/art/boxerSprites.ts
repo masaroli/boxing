@@ -412,78 +412,46 @@ class SpriteBuf {
 const sharedBuf = new SpriteBuf();
 const limbScratch = new Int16Array(1200 * 3);
 
-function stampFlat(
-  buf: SpriteBuf,
-  pixels: Int16Array,
-  countTriples: number,
-  ox: number,
-  oy: number,
-  outline: number,
-): void {
-  const gen = buf.nextGen();
-  const mask = buf.stampMask;
-  const baseX = ox + BUF_OX;
-  const baseY = oy + BUF_OY;
-
-  for (let i = 0; i < countTriples; i += 3) {
-    const bx = pixels[i] + baseX;
-    const by = pixels[i + 1] + baseY;
-    if (bx >= 0 && by >= 0 && bx < BUF_W && by < BUF_H) {
-      mask[by * BUF_W + bx] = gen;
-    }
-  }
-
-  for (let i = 0; i < countTriples; i += 3) {
-    const bx = pixels[i] + baseX;
-    const by = pixels[i + 1] + baseY;
-    if (bx + 1 < BUF_W && bx + 1 >= 0 && by >= 0 && by < BUF_H && mask[by * BUF_W + bx + 1] !== gen) {
-      buf.setRaw(bx + 1, by, outline);
-    }
-    if (bx - 1 >= 0 && bx - 1 < BUF_W && by >= 0 && by < BUF_H && mask[by * BUF_W + bx - 1] !== gen) {
-      buf.setRaw(bx - 1, by, outline);
-    }
-    if (by + 1 < BUF_H && by + 1 >= 0 && bx >= 0 && bx < BUF_W && mask[(by + 1) * BUF_W + bx] !== gen) {
-      buf.setRaw(bx, by + 1, outline);
-    }
-    if (by - 1 >= 0 && by - 1 < BUF_H && bx >= 0 && bx < BUF_W && mask[(by - 1) * BUF_W + bx] !== gen) {
-      buf.setRaw(bx, by - 1, outline);
-    }
-  }
-
-  for (let i = 0; i < countTriples; i += 3) {
-    buf.setRaw(pixels[i] + baseX, pixels[i + 1] + baseY, pixels[i + 2]);
-  }
+interface StampPart {
+  readonly pixels: Int16Array;
+  readonly count: number;
+  readonly ox: number;
+  readonly oy: number;
 }
 
-/** Stamp two flat parts together under one shared silhouette outline (for shoulder-twisted torso). */
-function stampDualFlat(
-  buf: SpriteBuf,
-  aPixels: Int16Array,
-  aOx: number,
-  aOy: number,
-  bPixels: Int16Array,
-  bOx: number,
-  bOy: number,
-  outline: number,
-): void {
+interface LimbSegment {
+  readonly fromX: number;
+  readonly fromY: number;
+  readonly toX: number;
+  readonly toY: number;
+  readonly startRadius: number;
+  readonly endRadius: number;
+  readonly bulge: number;
+}
+
+/** Stamp one or more flat pixel parts together under one shared 1px selective outline. */
+function stampParts(buf: SpriteBuf, parts: readonly StampPart[], outline: number): void {
   const gen = buf.nextGen();
   const mask = buf.stampMask;
-  const aBx = aOx + BUF_OX;
-  const aBy = aOy + BUF_OY;
-  const bBx = bOx + BUF_OX;
-  const bBy = bOy + BUF_OY;
 
-  const mark = (px: Int16Array, bx0: number, by0: number) => {
-    for (let i = 0; i < px.length; i += 3) {
-      const bx = px[i] + bx0;
-      const by = px[i + 1] + by0;
-      if (bx >= 0 && by >= 0 && bx < BUF_W && by < BUF_H) mask[by * BUF_W + bx] = gen;
+  for (const part of parts) {
+    const bx0 = part.ox + BUF_OX;
+    const by0 = part.oy + BUF_OY;
+    for (let i = 0; i < part.count; i += 3) {
+      const bx = part.pixels[i] + bx0;
+      const by = part.pixels[i + 1] + by0;
+      if (bx >= 0 && by >= 0 && bx < BUF_W && by < BUF_H) {
+        mask[by * BUF_W + bx] = gen;
+      }
     }
-  };
-  const outlinePass = (px: Int16Array, bx0: number, by0: number) => {
-    for (let i = 0; i < px.length; i += 3) {
-      const bx = px[i] + bx0;
-      const by = px[i + 1] + by0;
+  }
+
+  for (const part of parts) {
+    const bx0 = part.ox + BUF_OX;
+    const by0 = part.oy + BUF_OY;
+    for (let i = 0; i < part.count; i += 3) {
+      const bx = part.pixels[i] + bx0;
+      const by = part.pixels[i + 1] + by0;
       if (bx + 1 < BUF_W && bx + 1 >= 0 && by >= 0 && by < BUF_H && mask[by * BUF_W + bx + 1] !== gen) {
         buf.setRaw(bx + 1, by, outline);
       }
@@ -497,19 +465,15 @@ function stampDualFlat(
         buf.setRaw(bx, by - 1, outline);
       }
     }
-  };
-  const fillPass = (px: Int16Array, bx0: number, by0: number) => {
-    for (let i = 0; i < px.length; i += 3) {
-      buf.setRaw(px[i] + bx0, px[i + 1] + by0, px[i + 2]);
-    }
-  };
+  }
 
-  mark(aPixels, aBx, aBy);
-  mark(bPixels, bBx, bBy);
-  outlinePass(aPixels, aBx, aBy);
-  outlinePass(bPixels, bBx, bBy);
-  fillPass(aPixels, aBx, aBy);
-  fillPass(bPixels, bBx, bBy);
+  for (const part of parts) {
+    const bx0 = part.ox + BUF_OX;
+    const by0 = part.oy + BUF_OY;
+    for (let i = 0; i < part.count; i += 3) {
+      buf.setRaw(part.pixels[i] + bx0, part.pixels[i + 1] + by0, part.pixels[i + 2]);
+    }
+  }
 }
 
 function normalize3(x: number, y: number, z: number): [number, number, number] {
@@ -520,17 +484,8 @@ function normalize3(x: number, y: number, z: number): [number, number, number] {
 const LIGHT = normalize3(0.12, -0.6, 0.79);
 const SKIN_LEVELS = ['a', 'b', 'c', 'd', 'e'].map((c) => c.charCodeAt(0));
 
-function stampLimb(
-  buf: SpriteBuf,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  r0: number,
-  r1: number,
-  bulge: number,
-  outline: number,
-): void {
+function stampLimb(buf: SpriteBuf, seg: LimbSegment, outline: number): void {
+  const { fromX: ax, fromY: ay, toX: bx, toY: by, startRadius: r0, endRadius: r1, bulge } = seg;
   const maxR = Math.max(r0, r1) + bulge + 1;
   const minX = Math.floor(Math.min(ax, bx) - maxR);
   const maxX = Math.ceil(Math.max(ax, bx) + maxR);
@@ -567,7 +522,7 @@ function stampLimb(
     }
   }
 
-  stampFlat(buf, limbScratch, len, 0, 0, outline);
+  stampParts(buf, [{ pixels: limbScratch, count: len, ox: 0, oy: 0 }], outline);
 }
 
 // ───────────────────────────── composition ─────────────────────────────
@@ -602,70 +557,72 @@ function composeStanding(buf: SpriteBuf, skin: BoxerCosmetic, rig: BoxerRig): vo
     const flare = Math.max(0, Math.min(2.5, (24 - d) / 5));
     const elbowX = shoulderX + d * 0.48;
     const elbowY = (shoulderY + gy) / 2 + side * flare;
-    stampLimb(buf, shoulderX, shoulderY, elbowX, elbowY, 3.7, 3.1, 0.6, OUT_SKIN);
-    stampLimb(buf, elbowX, elbowY, wristX, gy + 0.5, 3.0, 2.6, 0.3, OUT_SKIN);
+    stampLimb(
+      buf,
+      { fromX: shoulderX, fromY: shoulderY, toX: elbowX, toY: elbowY, startRadius: 3.7, endRadius: 3.1, bulge: 0.6 },
+      OUT_SKIN,
+    );
+    stampLimb(
+      buf,
+      { fromX: elbowX, fromY: elbowY, toX: wristX, toY: gy + 0.5, startRadius: 3.0, endRadius: 2.6, bulge: 0.3 },
+      OUT_SKIN,
+    );
   };
 
   drawArm(rig.topReach, topY, -1, twistTop);
   drawArm(rig.bottomReach, botY, 1, twistBot);
 
   const bx = rig.bodyShift;
-  stampDualFlat(
+  stampParts(
     buf,
-    TORSO_TOP_PIXELS,
-    -9 + bx + twistTop,
-    -18,
-    TORSO_BOT_PIXELS,
-    -9 + bx + twistBot,
-    -18,
+    [
+      { pixels: TORSO_TOP_PIXELS, count: TORSO_TOP_PIXELS.length, ox: -9 + bx + twistTop, oy: -18 },
+      { pixels: TORSO_BOT_PIXELS, count: TORSO_BOT_PIXELS.length, ox: -9 + bx + twistBot, oy: -18 },
+    ],
     OUT_SKIN,
   );
 
   const head = HEAD_PIXELS[skin.hairStyle];
-  stampFlat(
+  stampParts(
     buf,
-    head.pixels,
-    head.pixels.length,
-    1 + bx + rig.headShift - head.cx,
-    -head.cy,
+    [{ pixels: head.pixels, count: head.pixels.length, ox: 1 + bx + rig.headShift - head.cx, oy: -head.cy }],
     skin.hairStyle === 'headband' ? OUT_BAND : OUT_HAIR,
   );
 
-  stampFlat(
+  stampParts(
     buf,
-    GLOVE_TOP_PIXELS,
-    GLOVE_TOP_PIXELS.length,
-    Math.round(rig.topReach) - 5,
-    Math.round(topY) - 5,
+    [{ pixels: GLOVE_TOP_PIXELS, count: GLOVE_TOP_PIXELS.length, ox: Math.round(rig.topReach) - 5, oy: Math.round(topY) - 5 }],
     OUT_GLOVE,
   );
-  stampFlat(
+  stampParts(
     buf,
-    GLOVE_BOTTOM_PIXELS,
-    GLOVE_BOTTOM_PIXELS.length,
-    Math.round(rig.bottomReach) - 5,
-    Math.round(botY) - 5,
+    [{ pixels: GLOVE_BOTTOM_PIXELS, count: GLOVE_BOTTOM_PIXELS.length, ox: Math.round(rig.bottomReach) - 5, oy: Math.round(botY) - 5 }],
     OUT_GLOVE,
   );
 }
 
 function composeKo(buf: SpriteBuf, skin: BoxerCosmetic): void {
   buf.clear();
-  stampLimb(buf, 2, -11, 12, -18, 3, 2.3, 0.4, OUT_SKIN);
-  stampLimb(buf, -3, 11, -12, 16, 3, 2.3, 0.4, OUT_SKIN);
-  stampFlat(buf, KO_LOWER_PIXELS, KO_LOWER_PIXELS.length, -39, -9, OUT_SKIN);
-  stampFlat(buf, TORSO_ALL_PIXELS, TORSO_ALL_PIXELS.length, -10, -18, OUT_SKIN);
-  const head = HEAD_PIXELS[skin.hairStyle];
-  stampFlat(
+  stampLimb(
     buf,
-    head.pixels,
-    head.pixels.length,
-    3 - head.cx,
-    -head.cy,
+    { fromX: 2, fromY: -11, toX: 12, toY: -18, startRadius: 3, endRadius: 2.3, bulge: 0.4 },
+    OUT_SKIN,
+  );
+  stampLimb(
+    buf,
+    { fromX: -3, fromY: 11, toX: -12, toY: 16, startRadius: 3, endRadius: 2.3, bulge: 0.4 },
+    OUT_SKIN,
+  );
+  stampParts(buf, [{ pixels: KO_LOWER_PIXELS, count: KO_LOWER_PIXELS.length, ox: -39, oy: -9 }], OUT_SKIN);
+  stampParts(buf, [{ pixels: TORSO_ALL_PIXELS, count: TORSO_ALL_PIXELS.length, ox: -10, oy: -18 }], OUT_SKIN);
+  const head = HEAD_PIXELS[skin.hairStyle];
+  stampParts(
+    buf,
+    [{ pixels: head.pixels, count: head.pixels.length, ox: 3 - head.cx, oy: -head.cy }],
     skin.hairStyle === 'headband' ? OUT_BAND : OUT_HAIR,
   );
-  stampFlat(buf, GLOVE_TOP_PIXELS, GLOVE_TOP_PIXELS.length, 11, -23, OUT_GLOVE);
-  stampFlat(buf, GLOVE_BOTTOM_PIXELS, GLOVE_BOTTOM_PIXELS.length, -19, 12, OUT_GLOVE);
+  stampParts(buf, [{ pixels: GLOVE_TOP_PIXELS, count: GLOVE_TOP_PIXELS.length, ox: 11, oy: -23 }], OUT_GLOVE);
+  stampParts(buf, [{ pixels: GLOVE_BOTTOM_PIXELS, count: GLOVE_BOTTOM_PIXELS.length, ox: -19, oy: 12 }], OUT_GLOVE);
 }
 
 export interface DrawBoxerOptions {
@@ -674,8 +631,9 @@ export interface DrawBoxerOptions {
   readonly y: number;
   readonly facing: FacingDirection;
   readonly rig: BoxerRig;
-  readonly shadowStrength?: number;
 }
+
+const CONTACT_SHADOW_STRENGTH = 0.72;
 
 /** Composite a palette-swappable 16-bit top-down boxer into the framebuffer. */
 export function drawBoxer(frame: Frame, options: DrawBoxerOptions): void {
@@ -691,7 +649,6 @@ export function drawBoxer(frame: Frame, options: DrawBoxerOptions): void {
   const cy = Math.round(options.y);
 
   // Soft dithered overhead contact shadow
-  const strength = options.shadowStrength ?? 0.72;
   const rx = options.rig.ko ? 26 : 13;
   const ry = options.rig.ko ? 15 : 19;
   const sx = cx + (options.rig.ko ? -options.facing * 12 : 0) + 2;
@@ -705,7 +662,7 @@ export function drawBoxer(frame: Frame, options: DrawBoxerOptions): void {
       const d = x * x * invRx2 + yy;
       if (d > 1) continue;
       if (d > 0.62 && bayer(sx + x, fy) < (d - 0.62) / 0.38) continue;
-      frame.shadeAt(sx + x, fy, strength);
+      frame.shadeAt(sx + x, fy, CONTACT_SHADOW_STRENGTH);
     }
   }
 

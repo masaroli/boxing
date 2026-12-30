@@ -201,6 +201,11 @@ export function isAlignedThroughGuard(attacker: FighterState, defender: FighterS
   return Math.abs(armY - defender.y) < SHOULDER_OFFSET_Y - GLOVE_BLOCK_TOLERANCE_Y;
 }
 
+export function isPowerPunchRange(attacker: FighterState, defender: FighterState): boolean {
+  const dx = (defender.x - attacker.x) * attacker.facing;
+  return dx > 0 && dx <= POWER_PUNCH_MAX_RANGE;
+}
+
 export function canStartPunch(fighter: FighterState): boolean {
   return (
     fighter.hitStunTicks === 0 &&
@@ -591,7 +596,7 @@ function evaluateAttackAgainstSnapshot(
     RESTING_GLOVE_REACH,
     FULL_PUNCH_REACH,
   );
-  const isPower = dx <= POWER_PUNCH_MAX_RANGE;
+  const isPower = isPowerPunchRange(attacker, defender);
 
   return {
     type: 'landed',

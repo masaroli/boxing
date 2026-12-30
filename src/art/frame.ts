@@ -103,25 +103,60 @@ export class Frame {
     }
   }
 
-  /** Darken/brighten an existing pixel by factor (used for dithered shadows & light pools). */
-  shadeAt(x: number, y: number, f: number, tint?: Color, tintAmount = 0): void {
+  /** Darken/brighten an existing pixel by factor (used for dithered shadows). */
+  shadeAt(x: number, y: number, f: number): void {
     x |= 0;
     y |= 0;
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
     const i = y * this.w + x;
-    this.data[i] = scaleColor(this.data[i], f, tint, tintAmount);
+    this.data[i] = scaleColor(this.data[i], f);
   }
 
-  copyFrom(other: Frame): void {
-    this.data.set(other.data);
+  /** Copy a same-sized frame into this one, optionally offset for camera shake with a fill color. */
+  copyFrom(other: Frame, dx = 0, dy = 0, fillColor: Color = 0): void {
+    if (dx === 0 && dy === 0 && other.w === this.w && other.h === this.h) {
+      this.data.set(other.data);
+      return;
+    }
+    this.fill(fillColor);
+    for (let y = 0; y < this.h; y++) {
+      const sy = y - dy;
+      if (sy < 0 || sy >= other.h) continue;
+      const dstRow = y * this.w;
+      const srcRow = sy * other.w;
+      for (let x = 0; x < this.w; x++) {
+        const sx = x - dx;
+        if (sx < 0 || sx >= other.w) continue;
+        this.data[dstRow + x] = other.data[srcRow + sx];
+      }
+    }
+  }
+
+  /** Blit non-zero pixels from a sprite frame onto this frame at top-left (ox, oy). */
+  blit(sprite: Frame, ox: number, oy: number): void {
+    const src = sprite.data;
+    for (let y = 0; y < sprite.h; y++) {
+      const dy = oy + y;
+      if (dy < 0 || dy >= this.h) continue;
+      const srcRow = y * sprite.w;
+      const dstRow = dy * this.w;
+      for (let x = 0; x < sprite.w; x++) {
+        const col = src[srcRow + x];
+        if (col === 0) continue;
+        const dx = ox + x;
+        if (dx >= 0 && dx < this.w) {
+          this.data[dstRow + dx] = col;
+        }
+      }
+    }
   }
 
   /** Blit to a 2D canvas context at 1:1 (CSS handles nearest-neighbor integer upscale). */
-  present(ctx: CanvasRenderingContext2D, dx = 0, dy = 0): void {
+  present(ctx: CanvasRenderingContext2D): void {
     if (typeof ImageData === 'undefined' || typeof ctx.putImageData !== 'function') return;
     const copy = new Uint8ClampedArray(this.data.byteLength);
     copy.set(new Uint8Array(this.data.buffer, this.data.byteOffset, this.data.byteLength));
     const img = new ImageData(copy, this.w, this.h);
-    ctx.putImageData(img, dx, dy);
+    ctx.putImageData(img, 0, 0);
   }
 }

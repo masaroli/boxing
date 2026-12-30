@@ -115,6 +115,21 @@ describe('16-bit pixel match renderer', () => {
     });
     expect(JSON.stringify(state)).toBe(snapshotBefore);
 
+    // Walking state produces a distinct footwork/shoulder-sway silhouette from idle
+    const walkingEffects = {
+      ...EMPTY_RING_EFFECTS,
+      walk: {
+        left: { lastPos: { x: state.left.x, y: state.left.y }, phase: 1.5, isWalking: true },
+        right: EMPTY_RING_EFFECTS.walk.right,
+      },
+    };
+    const walkFrame = new Frame(ARENA_WIDTH, ARENA_HEIGHT);
+    renderMatchToFrame(walkFrame, state, walkingEffects, {
+      leftSkin: ROSTER[0],
+      rightSkin: ROSTER[1],
+    });
+    expect(diffPixelCount(idleFrame, walkFrame)).toBeGreaterThan(20);
+
     // Advance into an active punch on the left fighter
     state = stepMatch(state, { moveX: 0, moveY: 0, punch: true }, IDLE_INPUT).state;
     for (let i = 0; i < 4; i++) {
