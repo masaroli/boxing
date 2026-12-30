@@ -90,6 +90,7 @@ describe('online protocol', () => {
         { type: 'set_nickname', nickname: 'IRON MIKE' },
         { type: 'select_cursor', skinId: '03' },
         { type: 'select_lock', skinId: '06' },
+        { type: 'ping', sentAt: 123456 },
       ];
       for (const msg of messages) {
         expect(parseClientMessage(serializeMessage(msg))).toEqual(msg);
@@ -110,6 +111,8 @@ describe('online protocol', () => {
       expect(parseClientMessage(JSON.stringify({ type: 'select_cursor', skinId: '99' }))).toBeNull();
       expect(parseClientMessage(JSON.stringify({ type: 'select_lock', skinId: '' }))).toBeNull();
       expect(parseClientMessage(JSON.stringify({ type: 'set_nickname', nickname: 123 }))).toBeNull();
+      expect(parseClientMessage(JSON.stringify({ type: 'ping', sentAt: -5 }))).toBeNull();
+      expect(parseClientMessage(JSON.stringify({ type: 'ping', sentAt: 'now' }))).toBeNull();
       expect(
         parseClientMessage(
           JSON.stringify({ type: 'input', seq: -1, input: { moveX: 0, moveY: 0, punch: false } }),
@@ -184,6 +187,10 @@ describe('online protocol', () => {
           type: 'error',
           code: 'ROOM_FULL',
           message: 'Room is already full.',
+        },
+        {
+          type: 'pong',
+          sentAt: 123456,
         },
       ];
 

@@ -14,6 +14,7 @@ import {
   sanitizeNickname,
   serializeMessage,
   type MatchResult,
+  type ProcessedInputSeqs,
   type QueueErrorCode,
   type RoomErrorCode,
   type RoomPhase,
@@ -36,6 +37,8 @@ export interface OnlineSessionState {
   readonly seats: RoomSeatsSnapshot;
   readonly selectSecondsRemaining: number | null;
   readonly opponentLeft: boolean;
+  readonly pingMs: number | null;
+  readonly lastProcessedSeq: ProcessedInputSeqs;
   readonly matchState: MatchState | null;
   readonly matchResult: MatchResult | null;
   readonly errorCode: OnlineErrorCode | null;
@@ -53,7 +56,7 @@ export interface OnlineClient {
   cancelQuickmatch(): void;
   createRoom(): Promise<string | null>;
   joinRoom(code: string): Promise<void>;
-  sendInput(input: PlayerInput): void;
+  sendInput(input: PlayerInput): number;
   disconnect(): void;
 }
 
@@ -77,9 +80,14 @@ export interface WebSocketOnlineClientDeps {
   readonly baseOrigin?: string;
   readonly fetchFn?: (input: string, init?: { method?: string }) => Promise<FetchResponseLike>;
   readonly createSocket?: (url: string) => ClientWebSocketLike;
+  readonly nowFn?: () => number;
+  readonly pingIntervalMs?: number;
 }
 
 const WS_OPEN = 1;
+const DEFAULT_PING_INTERVAL_MS = 2000;
+const INPUT_MOVEMENT_KEEPALIVE_MS = 33;
+const EMPTY_PROCESSED_SEQS: ProcessedInputSeqs = { left: 0, right: 0 };
 
 export const INITIAL_ONLINE_SESSION_STATE: OnlineSessionState = {
   connectionStatus: 'idle',
@@ -93,6 +101,8 @@ export const INITIAL_ONLINE_SESSION_STATE: OnlineSessionState = {
   seats: EMPTY_ROOM_SEATS,
   selectSecondsRemaining: null,
   opponentLeft: false,
+  pingMs: null,
+  lastProcessedSeq: EMPTY_PROCESSED_SEQS,
   matchState: null,
   matchResult: null,
   errorCode: null,
@@ -131,14 +141,18 @@ export function createWebSocketOnlineClient(
   const createSocket =
     deps.createSocket ??
     ((url: string) => new WebSocket(url) as unknown as ClientWebSocketLike);
+  const nowFn = deps.nowFn ?? (() => Date.now());
+  const pingIntervalMs = deps.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
 
   let state: OnlineSessionState = INITIAL_ONLINE_SESSION_STATE;
   let socket: ClientWebSocketLike | null = null;
   let queueSocket: ClientWebSocketLike | null = null;
+  let pingTimerId: ReturnType<typeof setInterval> | null = null;
   let currentNickname = '';
   let connectionGeneration = 0;
   let seq = 0;
   let lastSentInput: PlayerInput | null = null;
+  let lastInputSentAtMs = -Infinity;
   let lastDispatchedTick = -1;
   let matchEndDispatched = false;
 
@@ -171,7 +185,34 @@ export function createWebSocketOnlineClient(
     }
   };
 
+  const stopPingLoop = () => {
+    if (pingTimerId !== null) {
+      clearInterval(pingTimerId);
+      pingTimerId = null;
+    }
+  };
+
+  const sendPingFrame = (ws: ClientWebSocketLike) => {
+    if (socket !== ws || ws.readyState !== WS_OPEN) return;
+    try {
+      ws.send(serializeMessage({ type: 'ping', sentAt: nowFn() }));
+    } catch {
+      // Ignore send failure on closing socket
+    }
+  };
+
+  const startPingLoop = (ws: ClientWebSocketLike) => {
+    stopPingLoop();
+    sendPingFrame(ws);
+    if (pingIntervalMs > 0) {
+      pingTimerId = setInterval(() => {
+        sendPingFrame(ws);
+      }, pingIntervalMs);
+    }
+  };
+
   const teardownRoomSocket = () => {
+    stopPingLoop();
     if (!socket) return;
     const current = socket;
     socket = null;
@@ -205,6 +246,7 @@ export function createWebSocketOnlineClient(
     teardownAllSockets(nextQuickmatchStatus === 'idle');
     seq = 0;
     lastSentInput = null;
+    lastInputSentAtMs = -Infinity;
     lastDispatchedTick = -1;
     matchEndDispatched = false;
 
@@ -243,6 +285,7 @@ export function createWebSocketOnlineClient(
           if (currentNickname && ws.readyState === WS_OPEN) {
             ws.send(serializeMessage({ type: 'set_nickname', nickname: currentNickname }));
           }
+          startPingLoop(ws);
           break;
 
         case 'room_state':
@@ -271,6 +314,7 @@ export function createWebSocketOnlineClient(
           updateState({
             phase: 'playing',
             quickmatchStatus: 'idle',
+            lastProcessedSeq: msg.lastProcessedSeq,
             matchState: msg.state,
           });
           break;
@@ -285,13 +329,23 @@ export function createWebSocketOnlineClient(
           updateState({
             phase: 'ended',
             quickmatchStatus: 'idle',
+            lastProcessedSeq: msg.lastProcessedSeq,
             matchState: msg.state,
             matchResult: msg.result,
           });
           break;
         }
 
+        case 'pong': {
+          const sample = Math.max(0, Math.round(nowFn() - msg.sentAt));
+          const nextPing =
+            state.pingMs === null ? sample : Math.round(state.pingMs * 0.6 + sample * 0.4);
+          updateState({ pingMs: nextPing });
+          break;
+        }
+
         case 'error':
+          stopPingLoop();
           updateState({
             connectionStatus: 'error',
             quickmatchStatus: 'idle',
@@ -304,6 +358,7 @@ export function createWebSocketOnlineClient(
 
     ws.onerror = () => {
       if (socket !== ws) return;
+      stopPingLoop();
       if (state.connectionStatus !== 'error') {
         updateState({
           connectionStatus: 'error',
@@ -316,6 +371,7 @@ export function createWebSocketOnlineClient(
 
     ws.onclose = () => {
       if (socket !== ws) return;
+      stopPingLoop();
       socket = null;
       if (state.connectionStatus !== 'error') {
         updateState({ connectionStatus: 'closed', quickmatchStatus: 'idle' });
@@ -508,16 +564,21 @@ export function createWebSocketOnlineClient(
       connectToRoom(code);
     },
 
-    sendInput(input: PlayerInput): void {
+    sendInput(input: PlayerInput): number {
       if (!socket || socket.readyState !== WS_OPEN || state.phase !== 'playing') {
-        return;
+        return seq;
       }
-      if (isSameInput(lastSentInput, input)) {
-        return;
+      const now = nowFn();
+      const isMoving = input.moveX !== 0 || input.moveY !== 0;
+      const keepaliveDue = isMoving && now - lastInputSentAtMs >= INPUT_MOVEMENT_KEEPALIVE_MS;
+      if (isSameInput(lastSentInput, input) && !keepaliveDue) {
+        return seq;
       }
       lastSentInput = { moveX: input.moveX, moveY: input.moveY, punch: input.punch };
+      lastInputSentAtMs = now;
       seq += 1;
       socket.send(serializeMessage({ type: 'input', seq, input: lastSentInput }));
+      return seq;
     },
 
     disconnect(): void {
@@ -525,6 +586,7 @@ export function createWebSocketOnlineClient(
       teardownAllSockets(true);
       seq = 0;
       lastSentInput = null;
+      lastInputSentAtMs = -Infinity;
       lastDispatchedTick = -1;
       matchEndDispatched = false;
       updateState(INITIAL_ONLINE_SESSION_STATE);

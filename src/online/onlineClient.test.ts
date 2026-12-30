@@ -109,23 +109,18 @@ describe('createWebSocketOnlineClient', () => {
 
     expect(receivedEvents).toEqual([{ type: 'bell', tick: 90 }]);
 
-    // Send sequenced inputs (only sends when changed)
+    // Send sequenced inputs (only sends when changed within keepalive window)
+    const sentBeforeInputs = ws.sent.length;
     client.sendInput({ moveX: 1, moveY: 0, punch: false });
     client.sendInput({ moveX: 1, moveY: 0, punch: false }); // duplicate suppressed
     client.sendInput({ moveX: 1, moveY: 0, punch: true });
     client.sendInput({ moveX: 1, moveY: 0, punch: true }); // duplicate held punch suppressed
 
-    expect(ws.sent).toHaveLength(2);
-    expect(parseClientMessage(ws.sent[0])).toEqual({
-      type: 'input',
-      seq: 1,
-      input: { moveX: 1, moveY: 0, punch: false },
-    });
-    expect(parseClientMessage(ws.sent[1])).toEqual({
-      type: 'input',
-      seq: 2,
-      input: { moveX: 1, moveY: 0, punch: true },
-    });
+    const inputMessages = ws.sent.slice(sentBeforeInputs).map((raw) => parseClientMessage(raw));
+    expect(inputMessages).toEqual([
+      { type: 'input', seq: 1, input: { moveX: 1, moveY: 0, punch: false } },
+      { type: 'input', seq: 2, input: { moveX: 1, moveY: 0, punch: true } },
+    ]);
 
     // Receive match_end and verify result + terminal events
     const result: MatchResult = {
@@ -358,7 +353,64 @@ describe('createWebSocketOnlineClient', () => {
     client.selectCursor('03');
     client.lockFighter('03');
 
-    expect(parseClientMessage(sockets[0].sent[1])).toEqual({ type: 'select_cursor', skinId: '03' });
-    expect(parseClientMessage(sockets[0].sent[2])).toEqual({ type: 'select_lock', skinId: '03' });
+    const sentParsed = sockets[0].sent.map((raw) => parseClientMessage(raw));
+    expect(sentParsed).toContainEqual({ type: 'set_nickname', nickname: 'MARTIN' });
+    expect(sentParsed).toContainEqual({ type: 'select_cursor', skinId: '03' });
+    expect(sentParsed).toContainEqual({ type: 'select_lock', skinId: '03' });
+    client.disconnect();
+  });
+
+  it('measures smoothed RTT ping via periodic ping/pong frames and stops pinging on disconnect', async () => {
+    vi.useFakeTimers();
+    try {
+      let nowMs = 1000;
+      const sockets: MockWebSocket[] = [];
+      const client = createWebSocketOnlineClient({
+        baseOrigin: 'http://localhost:5173',
+        nowFn: () => nowMs,
+        pingIntervalMs: 2000,
+        createSocket: (url) => {
+          const ws = new MockWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+      });
+
+      await client.joinRoom('ABCD');
+      sockets[0].emitOpen();
+      sockets[0].emitServer({
+        type: 'welcome',
+        roomCode: 'ABCD',
+        seat: 'left',
+        phase: 'waiting',
+        leftSkinId: '01',
+        rightSkinId: '05',
+      });
+
+      // Immediate ping sent at t=1000
+      expect(parseClientMessage(sockets[0].sent[0])).toEqual({ type: 'ping', sentAt: 1000 });
+
+      // Pong returns 42ms later -> pingMs = 42
+      nowMs = 1042;
+      sockets[0].emitServer({ type: 'pong', sentAt: 1000 });
+      expect(client.getState().pingMs).toBe(42);
+
+      // Next periodic ping after 2000ms -> pong returns 62ms later -> EMA(42*0.6 + 62*0.4) = 50
+      nowMs = 3042;
+      vi.advanceTimersByTime(2000);
+      expect(parseClientMessage(sockets[0].sent[1])).toEqual({ type: 'ping', sentAt: 3042 });
+      nowMs = 3104;
+      sockets[0].emitServer({ type: 'pong', sentAt: 3042 });
+      expect(client.getState().pingMs).toBe(50);
+
+      // Disconnect stops periodic pings and clears pingMs
+      client.disconnect();
+      const countAtDisconnect = sockets[0].sent.length;
+      vi.advanceTimersByTime(6000);
+      expect(sockets[0].sent).toHaveLength(countAtDisconnect);
+      expect(client.getState().pingMs).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

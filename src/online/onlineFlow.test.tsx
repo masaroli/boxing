@@ -741,9 +741,65 @@ describe('Online Room End-to-End Flow', () => {
     fireEvent.click(rustyTile);
     expect(p1Client.getState().seats.left.lockedSkinId).toBe('03');
 
+    // Lock rival too -> online ring renders mobile VirtualJoystick & TouchPunchButton and forwards touch punch!
+    act(() => {
+      p2Client.lockFighter('05');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+    });
+    expect(screen.getByRole('button', { name: /punch/i })).toBeInTheDocument();
+    expect(screen.getByRole('application', { name: /8-way movement joystick/i })).toBeInTheDocument();
+
     act(() => {
       p1Client.disconnect();
       p2Client.disconnect();
+    });
+  });
+
+  it('displays canonical HUD with YOU badge on the viewer corner and live ping readout for both Host (P1) and Guest (P2)', async () => {
+    const server = createInMemoryRoomServer();
+    const hostClient = server.makeClient();
+    const guestClient = server.makeClient();
+    hostClient.setNickname('HOST1');
+    guestClient.setNickname('GUEST2');
+
+    // Host creates room ABCD
+    await act(async () => {
+      await hostClient.createRoom();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Guest has saved nickname GUEST2 and opens shared invite link /?room=ABCD
+    window.localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ nickname: 'GUEST2' }),
+    );
+    window.history.replaceState(null, '', '/?room=ABCD');
+    render(<App onlineClient={guestClient} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Lock both fighters -> Guest enters canonical ring view (HOST1 left, GUEST2 right + YOU badge on right!)
+    act(() => {
+      hostClient.lockFighter('01');
+      guestClient.lockFighter('05');
+    });
+
+    expect(screen.getByTestId('hud-name-left')).toHaveTextContent('HOST1');
+    expect(screen.getByTestId('hud-name-right')).toHaveTextContent('GUEST2');
+    const youBadge = screen.getByTestId('hud-you-badge');
+    expect(youBadge).toHaveTextContent('YOU');
+    // YOU badge lives in the right HUD side for Guest (P2)
+    expect(youBadge.closest('.hud-side--right')).not.toBeNull();
+    // Live ping readout displays in ms
+    expect(screen.getByTestId('hud-ping')).toHaveTextContent(/^\d+ms$/);
+
+    act(() => {
+      hostClient.disconnect();
+      guestClient.disconnect();
     });
   });
 });
