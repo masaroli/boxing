@@ -144,6 +144,8 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
 }
 
 describe('Online Room End-to-End Flow', () => {
+  const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+
   beforeEach(() => {
     window.localStorage.clear();
     window.history.replaceState(null, '', '/');
@@ -153,6 +155,11 @@ describe('Online Room End-to-End Flow', () => {
 
   afterEach(() => {
     window.history.replaceState(null, '', '/');
+    if (originalClipboardDescriptor) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboardDescriptor);
+    } else {
+      delete (navigator as unknown as Record<string, unknown>).clipboard;
+    }
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -302,8 +309,16 @@ describe('Online Room End-to-End Flow', () => {
     input.dispatchEvent(arrowEvent);
     expect(arrowEvent.defaultPrevented).toBe(false);
 
-    // Non-existent room code -> ROOM NOT FOUND
+    // Short / invalid 4-char code validation fails inline without calling server
+    fireEvent.change(input, { target: { value: 'AB' } });
+    fireEvent.click(screen.getByRole('button', { name: /^join$/i }));
+    expect(screen.getByTestId('online-room-error')).toHaveTextContent('ROOM NOT FOUND');
+
+    // Editing the input clears the error instead of resurrecting stale errors
     fireEvent.change(input, { target: { value: 'ZZZZ' } });
+    expect(screen.queryByTestId('online-room-error')).not.toBeInTheDocument();
+
+    // Non-existent room code -> ROOM NOT FOUND
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^join$/i }));
       await Promise.resolve();
@@ -329,10 +344,35 @@ describe('Online Room End-to-End Flow', () => {
     });
     expect(screen.getByTestId('online-room-error')).toHaveTextContent('ROOM FULL');
 
+    // Typing after a server error dismisses it cleanly
+    fireEvent.change(input, { target: { value: 'WXYZ' } });
+    expect(screen.queryByTestId('online-room-error')).not.toBeInTheDocument();
+
     act(() => {
       hostClient.disconnect();
       guest1.disconnect();
     });
+  });
+
+  it('shows connection error inline on server failure without leaving the lobby stuck', async () => {
+    const failingClient = createWebSocketOnlineClient({
+      baseOrigin: 'http://localhost:5173',
+      fetchFn: async () => {
+        throw new Error('network down');
+      },
+    });
+
+    render(<App onlineClient={failingClient} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('online-room-error')).toHaveTextContent(/unable to reach/i);
+    expect(screen.getByRole('button', { name: /create room/i })).not.toBeDisabled();
   });
 
   it('Screen 1 has 3-row menu (1P VS CPU, ONLINE FIGHT, OPTIONS), persists nickname, and copies ?room= invite link', async () => {
@@ -366,7 +406,9 @@ describe('Online Room End-to-End Flow', () => {
     expect(screen.getByLabelText(/join code/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^back$/i })).toBeInTheDocument();
 
-    // Enter & sanitize nickname -> persists to localStorage
+    // Typing multi-word nicknames preserves trailing spaces during editing and trims on blur
+    fireEvent.change(nickInput, { target: { value: 'LITTLE ' } });
+    expect(nickInput).toHaveValue('LITTLE ');
     fireEvent.change(nickInput, { target: { value: 'iron_mike!@#' } });
     fireEvent.blur(nickInput);
     expect(nickInput).toHaveValue('IRON_MIKE');

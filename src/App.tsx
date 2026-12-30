@@ -51,6 +51,8 @@ export function App({ audioEngine, onlineClient }: AppProps = {}) {
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() =>
     readInitialInviteCode(),
   );
+  const [activeInviteJoinCode, setActiveInviteJoinCode] = useState<string | null>(null);
+  const [onlineInRing, setOnlineInRing] = useState(false);
   const [prefs, setPrefs] = useState<StoredPreferences>(() => loadPreferences());
   const touchEnabled = useTouchEnabled();
 
@@ -148,14 +150,19 @@ export function App({ audioEngine, onlineClient }: AppProps = {}) {
     setPrefs((prev) => (prev.nickname === cleaned ? prev : { ...prev, nickname: cleaned }));
   }, []);
 
+  const consumeActiveInviteJoin = useCallback(() => {
+    setActiveInviteJoinCode(null);
+  }, []);
+
   const returnToMainScreen = useCallback(() => {
     audio.playSfx('menu-back');
     setHasUnlockedTitle(true);
+    setOnlineInRing(false);
     audio.startIntroTrack();
     setScreen('title');
   }, [audio]);
 
-  const isTouchRing = (screen === 'ring' || screen === 'online') && touchEnabled;
+  const isTouchRing = (screen === 'ring' || (screen === 'online' && onlineInRing)) && touchEnabled;
 
   return (
     <main className={`arcade-backdrop${isTouchRing ? ' arcade-backdrop--touch-ring' : ''}`}>
@@ -174,8 +181,8 @@ export function App({ audioEngine, onlineClient }: AppProps = {}) {
                 const code = pendingInviteCode;
                 setPendingInviteCode(null);
                 clearInviteQueryParam();
+                setActiveInviteJoinCode(code);
                 setScreen('online');
-                void online.joinRoom(code);
               } else {
                 audio.startIntroTrack();
               }
@@ -231,9 +238,12 @@ export function App({ audioEngine, onlineClient }: AppProps = {}) {
         {screen === 'online' && (
           <OnlineRingScreen
             onlineClient={online}
+            initialJoinCode={activeInviteJoinCode}
             nickname={prefs.nickname}
             muted={prefs.muted}
             touchEnabled={touchEnabled}
+            onInitialJoinConsumed={consumeActiveInviteJoin}
+            onInRingChange={setOnlineInRing}
             onChangeNickname={setNickname}
             onToggleMuted={toggleMuted}
             onPlaySfx={playSfx}

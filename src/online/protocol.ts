@@ -108,13 +108,21 @@ export function normalizeRoomCode(raw: string): string | null {
   return trimmed;
 }
 
+export function filterNicknameDraft(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9 _-]/g, '')
+    .slice(0, MAX_NICKNAME_LENGTH);
+}
+
 export function sanitizeNickname(raw: string): string {
-  const cleaned = raw
+  return raw
     .toUpperCase()
     .replace(/[^A-Z0-9 _-]/g, '')
     .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned.slice(0, MAX_NICKNAME_LENGTH).trimEnd();
+    .trim()
+    .slice(0, MAX_NICKNAME_LENGTH)
+    .trimEnd();
 }
 
 export function resolveDisplayNickname(raw: string, seat: FighterSide): string {

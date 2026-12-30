@@ -4,6 +4,7 @@ import { SoundIconCanvas } from '../components/PixelCanvases';
 import type { OnlineSessionState } from '../online/onlineClient';
 import {
   buildInviteUrl,
+  filterNicknameDraft,
   MAX_NICKNAME_LENGTH,
   normalizeRoomCode,
   ROOM_CODE_LENGTH,
@@ -26,8 +27,7 @@ export interface OnlineLobbyScreenProps {
 
 const COPY_FEEDBACK_MS = 2000;
 
-function formatLobbyError(sessionState: OnlineSessionState, localError: string | null): string | null {
-  if (localError) return localError;
+function formatServerError(sessionState: OnlineSessionState): string | null {
   if (!sessionState.errorCode) return null;
   if (sessionState.errorCode === 'ROOM_NOT_FOUND') return 'ROOM NOT FOUND';
   if (sessionState.errorCode === 'ROOM_FULL') return 'ROOM FULL';
@@ -49,24 +49,50 @@ export function OnlineLobbyScreen({
 }: OnlineLobbyScreenProps) {
   const [nicknameDraft, setNicknameDraft] = useState(nickname);
   const [joinCode, setJoinCode] = useState('');
+  const [pendingAction, setPendingAction] = useState<'create' | 'join' | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [serverErrorDismissed, setServerErrorDismissed] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [quickmatchNotice, setQuickmatchNotice] = useState(false);
+
+  const isMountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    setNicknameDraft(nickname);
-  }, [nickname]);
+  const clearCopyTimer = () => {
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      if (copyTimerRef.current !== null) {
-        clearTimeout(copyTimerRef.current);
-      }
+      isMountedRef.current = false;
+      clearCopyTimer();
     };
   }, []);
 
+  // Only resync draft from persisted nickname when they diverge semantically (preserves trailing spaces while editing)
+  useEffect(() => {
+    setNicknameDraft((prev) => (sanitizeNickname(prev) === nickname ? prev : nickname));
+  }, [nickname]);
+
   const isConnecting = sessionState.connectionStatus === 'connecting';
+
+  useEffect(() => {
+    if (!isConnecting) {
+      setPendingAction(null);
+    }
+  }, [isConnecting]);
+
+  // Surface fresh server errors whenever errorCode/errorMessage changes
+  useEffect(() => {
+    if (sessionState.errorCode) {
+      setServerErrorDismissed(false);
+    }
+  }, [sessionState.errorCode, sessionState.errorMessage]);
+
   const isWaitingInRoom =
     sessionState.phase === 'waiting' &&
     sessionState.roomCode !== null &&
@@ -79,25 +105,25 @@ export function OnlineLobbyScreen({
   };
 
   const handleNicknameChange = (raw: string) => {
-    // Allow trailing space while typing, strip unsupported chars and cap at 12 chars
-    const filtered = raw
-      .toUpperCase()
-      .replace(/[^A-Z0-9 _-]/g, '')
-      .slice(0, MAX_NICKNAME_LENGTH);
+    const filtered = filterNicknameDraft(raw);
     setNicknameDraft(filtered);
     onChangeNickname(sanitizeNickname(filtered));
   };
 
   const handleCreateRoom = () => {
+    clearCopyTimer();
     setLocalError(null);
+    setServerErrorDismissed(false);
     setQuickmatchNotice(false);
     setCopyStatus('idle');
+    setPendingAction('create');
     onPlaySfx?.('menu-confirm');
     onCreateRoom();
   };
 
   const handleQuickmatch = () => {
     setLocalError(null);
+    setServerErrorDismissed(true);
     onPlaySfx?.('menu-confirm');
     if (onQuickmatch) {
       onQuickmatch();
@@ -112,10 +138,13 @@ export function OnlineLobbyScreen({
     const normalized = normalizeRoomCode(joinCode);
     if (!normalized) {
       onPlaySfx?.('menu-back');
+      setServerErrorDismissed(true);
       setLocalError('ROOM NOT FOUND');
       return;
     }
     setLocalError(null);
+    setServerErrorDismissed(false);
+    setPendingAction('join');
     onPlaySfx?.('menu-confirm');
     onJoinRoom(normalized);
   };
@@ -128,25 +157,26 @@ export function OnlineLobbyScreen({
       sessionState.roomCode,
     );
     onPlaySfx?.('menu-confirm');
+    clearCopyTimer();
     try {
       if (!navigator.clipboard?.writeText) {
         throw new Error('Clipboard unavailable');
       }
       await navigator.clipboard.writeText(inviteUrl);
+      if (!isMountedRef.current) return;
       setCopyStatus('copied');
     } catch {
+      if (!isMountedRef.current) return;
       setCopyStatus('failed');
     }
-    if (copyTimerRef.current !== null) {
-      clearTimeout(copyTimerRef.current);
-    }
     copyTimerRef.current = setTimeout(() => {
+      if (!isMountedRef.current) return;
       setCopyStatus('idle');
       copyTimerRef.current = null;
     }, COPY_FEEDBACK_MS);
   };
 
-  const errorText = formatLobbyError(sessionState, localError);
+  const errorText = localError ?? (serverErrorDismissed ? null : formatServerError(sessionState));
 
   return (
     <section className="online-lobby" aria-label="Online Lobby">
@@ -210,6 +240,7 @@ export function OnlineLobbyScreen({
             type="button"
             className="overlay-btn online-full-btn"
             onClick={() => {
+              clearCopyTimer();
               onPlaySfx?.('menu-back');
               setCopyStatus('idle');
               onCancelRoom();
@@ -230,7 +261,7 @@ export function OnlineLobbyScreen({
           </button>
           {quickmatchNotice && (
             <p className="online-info-note" role="status">
-              QUICKMATCH QUEUE ARRIVES IN TICKET 03
+              QUICKMATCH COMING SOON
             </p>
           )}
 
@@ -240,7 +271,7 @@ export function OnlineLobbyScreen({
             disabled={isConnecting}
             onClick={handleCreateRoom}
           >
-            {isConnecting && !sessionState.roomCode ? 'CREATING...' : 'CREATE ROOM'}
+            {isConnecting && pendingAction === 'create' ? 'CREATING...' : 'CREATE ROOM'}
           </button>
 
           <form className="online-card online-join-card" onSubmit={handleJoinSubmit}>
@@ -259,6 +290,7 @@ export function OnlineLobbyScreen({
                 className="online-code-input"
                 onChange={(event) => {
                   setLocalError(null);
+                  setServerErrorDismissed(true);
                   setJoinCode(event.target.value.toUpperCase());
                 }}
               />
@@ -267,7 +299,7 @@ export function OnlineLobbyScreen({
                 className="overlay-btn"
                 disabled={isConnecting}
               >
-                {isConnecting && sessionState.roomCode ? 'JOINING...' : 'JOIN'}
+                {isConnecting && pendingAction === 'join' ? 'JOINING...' : 'JOIN'}
               </button>
             </div>
           </form>

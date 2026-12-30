@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SfxId } from '../audio/soundEngine';
 import { TouchPunchButton, VirtualJoystick } from '../components/MobileControls';
 import { SoundIconCanvas } from '../components/PixelCanvases';
@@ -12,9 +12,12 @@ import { OnlineLobbyScreen } from './OnlineLobbyScreen';
 
 export interface OnlineRingScreenProps {
   readonly onlineClient: OnlineClient;
+  readonly initialJoinCode?: string | null;
   readonly nickname: string;
   readonly muted: boolean;
   readonly touchEnabled: boolean;
+  readonly onInitialJoinConsumed?: () => void;
+  readonly onInRingChange?: (inRing: boolean) => void;
   readonly onChangeNickname: (nickname: string) => void;
   readonly onToggleMuted: () => void;
   readonly onPlaySfx?: (id: SfxId) => void;
@@ -24,9 +27,12 @@ export interface OnlineRingScreenProps {
 
 export function OnlineRingScreen({
   onlineClient,
+  initialJoinCode = null,
   nickname,
   muted,
   touchEnabled,
+  onInitialJoinConsumed,
+  onInRingChange,
   onChangeNickname,
   onToggleMuted,
   onPlaySfx,
@@ -41,12 +47,26 @@ export function OnlineRingScreen({
     onMatchEvents,
   });
 
+  const inRing = sessionState.phase === 'playing' || sessionState.phase === 'ended';
+
+  // Initiate deep-linked ?room= join only after useOnlineMatchSession has subscribed
+  useEffect(() => {
+    if (!initialJoinCode) return;
+    onInitialJoinConsumed?.();
+    void onlineClient.joinRoom(initialJoinCode);
+  }, [initialJoinCode, onlineClient, onInitialJoinConsumed]);
+
+  useEffect(() => {
+    onInRingChange?.(inRing);
+    return () => {
+      onInRingChange?.(false);
+    };
+  }, [inRing, onInRingChange]);
+
   const handleBack = () => {
     onlineClient.disconnect();
     onMainScreen();
   };
-
-  const inRing = sessionState.phase === 'playing' || sessionState.phase === 'ended';
 
   if (!inRing) {
     return (
