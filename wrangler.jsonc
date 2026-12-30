@@ -13,6 +13,10 @@
       {
         "name": "BOXING_ROOM",
         "class_name": "BoxingRoom"
+      },
+      {
+        "name": "MATCHMAKING_QUEUE",
+        "class_name": "MatchmakingQueue"
       }
     ]
   },
@@ -20,6 +24,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["BoxingRoom"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["MatchmakingQueue"]
     }
   ]
 }

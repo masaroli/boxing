@@ -5,11 +5,12 @@ import type { SfxId, SoundEngine } from '../audio/soundEngine';
 import { READY_LOCK_TICKS, ROUND_DURATION_TICKS } from '../engine/matchEngine';
 import { PREFERENCES_STORAGE_KEY } from '../storage/preferences';
 import { BoxingRoomCore, type RoomSocket } from '../../worker/boxingRoomCore';
+import { MatchmakingQueueCore } from '../../worker/matchmakingQueueCore';
 import {
   createWebSocketOnlineClient,
   type ClientWebSocketLike,
 } from './onlineClient';
-import { normalizeRoomCode, type MatchResult } from './protocol';
+import { normalizeRoomCode, parsePreferredSeat, type MatchResult } from './protocol';
 
 function createMockAudioEngine() {
   const sfxLog: SfxId[] = [];
@@ -48,7 +49,7 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
 function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void) {
   const rooms = new Map<string, { core: BoxingRoomCore; tick: (() => void) | null }>();
   let nextCodeIndex = 0;
-  const allocatedCodes = ['ABCD', 'WXYZ', 'K9M2'];
+  const allocatedCodes = ['ABCD', 'WXYZ', 'K9M2', 'R7T8'];
 
   const getOrCreateEntry = (code: string) => {
     let entry = rooms.get(code);
@@ -70,14 +71,27 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
     return entry;
   };
 
+  const allocateNextRoom = (): string | null => {
+    const roomCode = allocatedCodes[nextCodeIndex++];
+    if (!roomCode) return null;
+    const entry = getOrCreateEntry(roomCode);
+    entry.core.init(roomCode);
+    return roomCode;
+  };
+
+  const queue = new MatchmakingQueueCore({
+    allocateRoom: async () => allocateNextRoom(),
+  });
+
   const makeClient = () =>
     createWebSocketOnlineClient({
       baseOrigin: 'http://localhost:5173',
       fetchFn: async (input) => {
         if (input === '/api/rooms') {
-          const roomCode = allocatedCodes[nextCodeIndex++];
-          const entry = getOrCreateEntry(roomCode);
-          entry.core.init(roomCode);
+          const roomCode = allocateNextRoom();
+          if (!roomCode) {
+            return { ok: false, status: 503, json: async () => ({ error: 'ALLOC_FAILED' }) };
+          }
           return {
             ok: true,
             status: 201,
@@ -88,46 +102,69 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
       },
       createSocket: (url) => {
         const parsedUrl = new URL(url);
+
+        const createPairedSocket = (handlers: {
+          onOpen: (serverSocket: RoomSocket) => void;
+          onMessage: (serverSocket: RoomSocket, data: string) => void;
+          onDisconnect: (serverSocket: RoomSocket) => void;
+        }): ClientWebSocketLike => {
+          const clientWs: ClientWebSocketLike = {
+            readyState: 0,
+            onopen: null,
+            onmessage: null,
+            onerror: null,
+            onclose: null,
+            send(data: string) {
+              handlers.onMessage(serverSocket, data);
+            },
+            close(closeCode = 1000, reason = '') {
+              if (clientWs.readyState === 3) return;
+              (clientWs as { readyState: number }).readyState = 3;
+              handlers.onDisconnect(serverSocket);
+              clientWs.onclose?.({ code: closeCode, reason });
+            },
+          };
+
+          const serverSocket: RoomSocket = {
+            send(payload: string) {
+              clientWs.onmessage?.({ data: payload });
+            },
+            close(closeCode = 1000, reason = '') {
+              if (clientWs.readyState === 3) return;
+              (clientWs as { readyState: number }).readyState = 3;
+              clientWs.onclose?.({ code: closeCode, reason });
+            },
+            isOpen: () => clientWs.readyState === 1,
+          };
+
+          queueMicrotask(() => {
+            if (clientWs.readyState === 3) return;
+            (clientWs as { readyState: number }).readyState = 1;
+            clientWs.onopen?.();
+            handlers.onOpen(serverSocket);
+          });
+
+          return clientWs;
+        };
+
+        if (parsedUrl.pathname === '/ws/quickmatch') {
+          return createPairedSocket({
+            onOpen: (serverSocket) => queue.enqueue(serverSocket),
+            onMessage: (serverSocket, data) => queue.handleMessage(serverSocket, data),
+            onDisconnect: (serverSocket) => queue.disconnect(serverSocket),
+          });
+        }
+
         const rawCode = parsedUrl.pathname.split('/').pop() ?? '';
         const code = normalizeRoomCode(rawCode) ?? rawCode;
+        const preferredSeat = parsePreferredSeat(parsedUrl.searchParams.get('seat'));
         const entry = getOrCreateEntry(code);
 
-        const clientWs: ClientWebSocketLike = {
-          readyState: 0,
-          onopen: null,
-          onmessage: null,
-          onerror: null,
-          onclose: null,
-          send(data: string) {
-            entry.core.handleMessage(serverSocket, data);
-          },
-          close(closeCode = 1000, reason = '') {
-            if (clientWs.readyState === 3) return;
-            (clientWs as { readyState: number }).readyState = 3;
-            entry.core.disconnect(serverSocket);
-            clientWs.onclose?.({ code: closeCode, reason });
-          },
-        };
-
-        const serverSocket: RoomSocket = {
-          send(payload: string) {
-            clientWs.onmessage?.({ data: payload });
-          },
-          close(closeCode = 1000, reason = '') {
-            if (clientWs.readyState === 3) return;
-            (clientWs as { readyState: number }).readyState = 3;
-            clientWs.onclose?.({ code: closeCode, reason });
-          },
-        };
-
-        queueMicrotask(() => {
-          if (clientWs.readyState === 3) return;
-          (clientWs as { readyState: number }).readyState = 1;
-          clientWs.onopen?.();
-          entry.core.connect(serverSocket);
+        return createPairedSocket({
+          onOpen: (serverSocket) => entry.core.connect(serverSocket, preferredSeat),
+          onMessage: (serverSocket, data) => entry.core.handleMessage(serverSocket, data),
+          onDisconnect: (serverSocket) => entry.core.disconnect(serverSocket),
         });
-
-        return clientWs;
       },
     });
 
@@ -477,6 +514,54 @@ describe('Online Room End-to-End Flow', () => {
     act(() => {
       hostClient.disconnect();
       guestClient.disconnect();
+    });
+  });
+
+  it('Quickmatch searches with a live elapsed timer, cancels cleanly, and pairs two searchers into a live bout', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+
+    render(<App onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    // Enter Quickmatch -> shows SEARCHING FOR RIVAL... and live timer 0:00 -> 0:03
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /quickmatch/i }));
+      await Promise.resolve();
+    });
+    expect(screen.getByText(/searching for rival/i)).toBeInTheDocument();
+    expect(screen.getByTestId('quickmatch-timer')).toHaveTextContent('0:00');
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByTestId('quickmatch-timer')).toHaveTextContent('0:03');
+
+    // Cancel returns cleanly to lobby options
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.getByRole('button', { name: /quickmatch/i })).toBeInTheDocument();
+
+    // Re-enter Quickmatch with both players -> pairs into allocated room and launches bout
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /quickmatch/i }));
+      await Promise.resolve();
+      p2Client.startQuickmatch();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('ring-canvas')).toBeInTheDocument();
+    expect(screen.getByText(/ready — fight!/i)).toBeInTheDocument();
+    expect(p1Client.getState().seat).toBe('left');
+    expect(p2Client.getState().seat).toBe('right');
+
+    act(() => {
+      p1Client.disconnect();
+      p2Client.disconnect();
     });
   });
 });

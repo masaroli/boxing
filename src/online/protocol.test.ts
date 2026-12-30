@@ -7,6 +7,8 @@ import {
   normalizeRoomCode,
   parseClientMessage,
   parseInviteRoomCode,
+  parseQueueClientMessage,
+  parseQueueServerMessage,
   parseServerMessage,
   resolveDisplayNickname,
   ROOM_CODE_ALPHABET,
@@ -15,6 +17,8 @@ import {
   serializeMessage,
   type ClientMessage,
   type MatchResult,
+  type QueueClientMessage,
+  type QueueServerMessage,
   type ServerMessage,
 } from './protocol';
 
@@ -173,6 +177,27 @@ describe('online protocol', () => {
           }),
         ),
       ).toBeNull();
+    });
+  });
+
+  describe('quickmatch queue messages', () => {
+    it('round-trips queue client and server messages and rejects malformed payloads', () => {
+      const cancel: QueueClientMessage = { type: 'queue_cancel' };
+      expect(parseQueueClientMessage(serializeMessage(cancel))).toEqual(cancel);
+      expect(parseQueueClientMessage(JSON.stringify({ type: 'unknown' }))).toBeNull();
+
+      const serverMessages: QueueServerMessage[] = [
+        { type: 'queued', position: 1 },
+        { type: 'matched', roomCode: 'ABCD', seat: 'left' },
+        { type: 'queue_error', code: 'MATCHMAKING_FAILED', message: 'Could not create match.' },
+      ];
+      for (const msg of serverMessages) {
+        expect(parseQueueServerMessage(serializeMessage(msg))).toEqual(msg);
+      }
+
+      expect(parseQueueServerMessage(JSON.stringify({ type: 'matched', roomCode: '0000', seat: 'left' }))).toBeNull();
+      expect(parseQueueServerMessage(JSON.stringify({ type: 'queued', position: 0 }))).toBeNull();
+      expect(parseQueueServerMessage(JSON.stringify({ v: 99, type: 'queued', position: 1 }))).toBeNull();
     });
   });
 });

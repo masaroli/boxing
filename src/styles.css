@@ -1004,13 +1004,13 @@ button {
   color: #e2e8f0;
 }
 
-.online-info-note {
-  margin: -0.25rem 0 0;
-  font-size: 0.7rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-align: center;
+.online-search-timer {
+  font-size: 2rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.14em;
   color: #7dd3fc;
+  text-shadow: 0 2px 0 #050811;
 }
 
 .online-room-error {

@@ -1,6 +1,7 @@
 import { TICK_RATE } from '../src/engine/matchEngine';
-import { normalizeRoomCode } from '../src/online/protocol';
-import { BoxingRoomCore, type RoomSocket } from './boxingRoomCore';
+import { normalizeRoomCode, parsePreferredSeat } from '../src/online/protocol';
+import { BoxingRoomCore } from './boxingRoomCore';
+import { upgradeWebSocket } from './socketAdapter';
 
 const FIXED_STEP_MS = 1000 / TICK_RATE;
 const MAX_STEPS_PER_WAKEUP = 4;
@@ -48,37 +49,17 @@ export class BoxingRoom implements DurableObject {
     }
 
     if (url.pathname === '/ws') {
-      if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
-        return new Response('Expected WebSocket upgrade.', { status: 426 });
-      }
-
-      const pair = new WebSocketPair();
-      const client = pair[0];
-      const server = pair[1];
-      server.accept();
-
-      const adapter: RoomSocket = {
-        send: (payload: string) => server.send(payload),
-        close: (code?: number, reason?: string) => server.close(code, reason),
-      };
-
-      server.addEventListener('message', (event: MessageEvent) => {
-        if (typeof event.data === 'string') {
-          this.core.handleMessage(adapter, event.data);
-        }
-      });
-
-      const handleClose = () => {
-        this.core.disconnect(adapter);
-      };
-      server.addEventListener('close', handleClose);
-      server.addEventListener('error', handleClose);
-
-      this.core.connect(adapter);
-
-      return new Response(null, {
-        status: 101,
-        webSocket: client,
+      const preferredSeat = parsePreferredSeat(url.searchParams.get('seat'));
+      return upgradeWebSocket(request, {
+        onConnect: (socket) => {
+          this.core.connect(socket, preferredSeat);
+        },
+        onMessage: (socket, data) => {
+          this.core.handleMessage(socket, data);
+        },
+        onDisconnect: (socket) => {
+          this.core.disconnect(socket);
+        },
       });
     }
 

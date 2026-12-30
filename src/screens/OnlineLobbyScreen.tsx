@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { SfxId } from '../audio/soundEngine';
 import { SoundIconCanvas } from '../components/PixelCanvases';
+import { formatClock } from '../matchHud';
 import type { OnlineSessionState } from '../online/onlineClient';
 import {
   buildInviteUrl,
@@ -18,7 +19,8 @@ export interface OnlineLobbyScreenProps {
   readonly onChangeNickname: (nickname: string) => void;
   readonly onToggleMuted: () => void;
   readonly onPlaySfx?: (id: SfxId) => void;
-  readonly onQuickmatch?: () => void;
+  readonly onQuickmatch: () => void;
+  readonly onCancelQuickmatch: () => void;
   readonly onCreateRoom: () => void;
   readonly onJoinRoom: (code: string) => void;
   readonly onCancelRoom: () => void;
@@ -42,6 +44,7 @@ export function OnlineLobbyScreen({
   onToggleMuted,
   onPlaySfx,
   onQuickmatch,
+  onCancelQuickmatch,
   onCreateRoom,
   onJoinRoom,
   onCancelRoom,
@@ -53,7 +56,7 @@ export function OnlineLobbyScreen({
   const [localError, setLocalError] = useState<string | null>(null);
   const [serverErrorDismissed, setServerErrorDismissed] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const [quickmatchNotice, setQuickmatchNotice] = useState(false);
+  const [searchElapsedSec, setSearchElapsedSec] = useState(0);
 
   const isMountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -78,6 +81,9 @@ export function OnlineLobbyScreen({
     setNicknameDraft((prev) => (sanitizeNickname(prev) === nickname ? prev : nickname));
   }, [nickname]);
 
+  const isSearching = sessionState.quickmatchStatus === 'searching';
+  const isQuickmatchMatched = sessionState.quickmatchStatus === 'matched';
+  const isQuickmatchActive = isSearching || isQuickmatchMatched;
   const isConnecting = sessionState.connectionStatus === 'connecting';
 
   useEffect(() => {
@@ -85,6 +91,19 @@ export function OnlineLobbyScreen({
       setPendingAction(null);
     }
   }, [isConnecting]);
+
+  // Live 1-second elapsed timer while searching in the Quickmatch queue
+  useEffect(() => {
+    if (!isSearching) {
+      setSearchElapsedSec(0);
+      return;
+    }
+    setSearchElapsedSec(0);
+    const id = setInterval(() => {
+      setSearchElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isSearching]);
 
   // Surface fresh server errors whenever errorCode/errorMessage changes
   useEffect(() => {
@@ -114,7 +133,6 @@ export function OnlineLobbyScreen({
     clearCopyTimer();
     setLocalError(null);
     setServerErrorDismissed(false);
-    setQuickmatchNotice(false);
     setCopyStatus('idle');
     setPendingAction('create');
     onPlaySfx?.('menu-confirm');
@@ -122,19 +140,16 @@ export function OnlineLobbyScreen({
   };
 
   const handleQuickmatch = () => {
+    clearCopyTimer();
     setLocalError(null);
-    setServerErrorDismissed(true);
+    setServerErrorDismissed(false);
+    setPendingAction(null);
     onPlaySfx?.('menu-confirm');
-    if (onQuickmatch) {
-      onQuickmatch();
-    } else {
-      setQuickmatchNotice(true);
-    }
+    onQuickmatch();
   };
 
   const handleJoinSubmit = (event: FormEvent) => {
     event.preventDefault();
-    setQuickmatchNotice(false);
     const normalized = normalizeRoomCode(joinCode);
     if (!normalized) {
       onPlaySfx?.('menu-back');
@@ -206,7 +221,7 @@ export function OnlineLobbyScreen({
           placeholder="P1 / P2"
           autoComplete="off"
           spellCheck={false}
-          disabled={isWaitingInRoom || isConnecting}
+          disabled={isWaitingInRoom || isConnecting || isQuickmatchActive}
           className="online-text-input"
           onChange={(event) => handleNicknameChange(event.target.value)}
           onBlur={() => commitNickname(nicknameDraft)}
@@ -216,7 +231,29 @@ export function OnlineLobbyScreen({
         </p>
       </div>
 
-      {isWaitingInRoom && sessionState.roomCode ? (
+      {isQuickmatchActive ? (
+        <div className="online-card online-card--waiting" role="status">
+          <p className="online-room-label">QUICKMATCH</p>
+          <p className="online-room-status">
+            {isQuickmatchMatched ? 'RIVAL FOUND — JOINING...' : 'SEARCHING FOR RIVAL...'}
+          </p>
+          {isSearching && (
+            <strong className="online-search-timer" data-testid="quickmatch-timer">
+              {formatClock(searchElapsedSec)}
+            </strong>
+          )}
+          <button
+            type="button"
+            className="overlay-btn online-full-btn"
+            onClick={() => {
+              onPlaySfx?.('menu-back');
+              onCancelQuickmatch();
+            }}
+          >
+            CANCEL
+          </button>
+        </div>
+      ) : isWaitingInRoom && sessionState.roomCode ? (
         <div className="online-card online-card--waiting" role="status">
           <p className="online-room-label">ROOM CODE</p>
           <strong className="online-room-code" data-testid="online-room-code">
@@ -259,11 +296,6 @@ export function OnlineLobbyScreen({
           >
             QUICKMATCH
           </button>
-          {quickmatchNotice && (
-            <p className="online-info-note" role="status">
-              QUICKMATCH COMING SOON
-            </p>
-          )}
 
           <button
             type="button"
@@ -294,11 +326,7 @@ export function OnlineLobbyScreen({
                   setJoinCode(event.target.value.toUpperCase());
                 }}
               />
-              <button
-                type="submit"
-                className="overlay-btn"
-                disabled={isConnecting}
-              >
+              <button type="submit" className="overlay-btn" disabled={isConnecting}>
                 {isConnecting && pendingAction === 'join' ? 'JOINING...' : 'JOIN'}
               </button>
             </div>

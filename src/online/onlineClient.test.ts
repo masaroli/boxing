@@ -6,8 +6,10 @@ import {
 } from './onlineClient';
 import {
   parseClientMessage,
+  parseQueueClientMessage,
   serializeMessage,
   type MatchResult,
+  type QueueServerMessage,
   type ServerMessage,
 } from './protocol';
 
@@ -38,7 +40,7 @@ class MockWebSocket implements ClientWebSocketLike {
     this.onopen?.();
   }
 
-  emitServer(msg: ServerMessage): void {
+  emitServer(msg: ServerMessage | QueueServerMessage): void {
     this.onmessage?.({ data: serializeMessage(msg) });
   }
 }
@@ -234,5 +236,68 @@ describe('createWebSocketOnlineClient', () => {
       connectionStatus: 'error',
       errorCode: 'ROOM_NOT_FOUND',
     });
+  });
+
+  it('connects to /ws/quickmatch, cancels cleanly, and transitions into matched room with assigned seat', () => {
+    const sockets: MockWebSocket[] = [];
+    const client = createWebSocketOnlineClient({
+      baseOrigin: 'http://localhost:5173',
+      createSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    // Start then cancel quickmatch
+    client.startQuickmatch();
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].url).toBe('ws://localhost:5173/ws/quickmatch');
+    expect(client.getState().quickmatchStatus).toBe('searching');
+
+    sockets[0].emitOpen();
+    sockets[0].emitServer({ type: 'queued', position: 1 });
+    client.cancelQuickmatch();
+
+    expect(parseQueueClientMessage(sockets[0].sent[0])).toEqual({ type: 'queue_cancel' });
+    expect(sockets[0].readyState).toBe(3);
+    expect(client.getState().quickmatchStatus).toBe('idle');
+
+    // Start quickmatch again and get matched into room K9M2 as right seat
+    client.startQuickmatch();
+    expect(sockets).toHaveLength(2);
+    sockets[1].emitOpen();
+    sockets[1].emitServer({ type: 'matched', roomCode: 'K9M2', seat: 'right' });
+
+    expect(sockets[1].readyState).toBe(3);
+    expect(sockets).toHaveLength(3);
+    expect(sockets[2].url).toBe('ws://localhost:5173/ws/rooms/K9M2?seat=right');
+    expect(client.getState()).toMatchObject({
+      quickmatchStatus: 'matched',
+      roomCode: 'K9M2',
+      connectionStatus: 'connecting',
+    });
+
+    // Stays in matched handoff while waiting for rival, then clears once playing
+    sockets[2].emitOpen();
+    sockets[2].emitServer({
+      type: 'welcome',
+      roomCode: 'K9M2',
+      seat: 'right',
+      phase: 'waiting',
+      leftSkinId: '01',
+      rightSkinId: '02',
+    });
+    expect(client.getState().quickmatchStatus).toBe('matched');
+
+    sockets[2].emitServer({
+      type: 'room_state',
+      roomCode: 'K9M2',
+      phase: 'playing',
+      connectedSeats: ['left', 'right'],
+      leftSkinId: '01',
+      rightSkinId: '02',
+    });
+    expect(client.getState().quickmatchStatus).toBe('idle');
   });
 });
