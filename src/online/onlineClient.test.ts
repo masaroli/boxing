@@ -1,0 +1,200 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createMatch, type MatchEvent } from '../engine/matchEngine';
+import {
+  createWebSocketOnlineClient,
+  type ClientWebSocketLike,
+} from './onlineClient';
+import {
+  parseClientMessage,
+  serializeMessage,
+  type MatchResult,
+  type ServerMessage,
+} from './protocol';
+
+class MockWebSocket implements ClientWebSocketLike {
+  readonly url: string;
+  readonly sent: string[] = [];
+  readyState = 0; // CONNECTING
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { readonly data: unknown }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: ((event: { readonly code: number; readonly reason: string }) => void) | null = null;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(code = 1000, reason = ''): void {
+    this.readyState = 3; // CLOSED
+    this.onclose?.({ code, reason });
+  }
+
+  emitOpen(): void {
+    this.readyState = 1; // OPEN
+    this.onopen?.();
+  }
+
+  emitServer(msg: ServerMessage): void {
+    this.onmessage?.({ data: serializeMessage(msg) });
+  }
+}
+
+describe('createWebSocketOnlineClient', () => {
+  it('creates a room via POST /api/rooms, connects over WS, tracks room state, and forwards events once per tick', async () => {
+    const sockets: MockWebSocket[] = [];
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ roomCode: 'ABCD' }),
+    }));
+
+    const client = createWebSocketOnlineClient({
+      baseOrigin: 'http://localhost:5173',
+      fetchFn: fetchMock,
+      createSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    const receivedEvents: MatchEvent[] = [];
+    client.onEvents((events) => receivedEvents.push(...events));
+
+    const code = await client.createRoom();
+    expect(code).toBe('ABCD');
+    expect(fetchMock).toHaveBeenCalledWith('/api/rooms', { method: 'POST' });
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].url).toBe('ws://localhost:5173/ws/rooms/ABCD');
+
+    const ws = sockets[0];
+    ws.emitOpen();
+    ws.emitServer({
+      type: 'welcome',
+      roomCode: 'ABCD',
+      seat: 'left',
+      phase: 'waiting',
+      leftSkinId: '01',
+      rightSkinId: '02',
+    });
+    expect(client.getState()).toMatchObject({
+      connectionStatus: 'connected',
+      roomCode: 'ABCD',
+      seat: 'left',
+      phase: 'waiting',
+    });
+
+    const matchState = createMatch({ seed: 1 });
+    ws.emitServer({
+      type: 'snapshot',
+      tick: 90,
+      state: matchState,
+      events: [{ type: 'bell', tick: 90 }],
+      lastProcessedSeq: { left: 0, right: 0 },
+    });
+    // Duplicate tick snapshot must NOT re-emit events
+    ws.emitServer({
+      type: 'snapshot',
+      tick: 90,
+      state: matchState,
+      events: [{ type: 'bell', tick: 90 }],
+      lastProcessedSeq: { left: 0, right: 0 },
+    });
+
+    expect(receivedEvents).toEqual([{ type: 'bell', tick: 90 }]);
+
+    // Send sequenced inputs (only sends when changed)
+    client.sendInput({ moveX: 1, moveY: 0, punch: false });
+    client.sendInput({ moveX: 1, moveY: 0, punch: false }); // duplicate suppressed
+    client.sendInput({ moveX: 1, moveY: 0, punch: true });
+    client.sendInput({ moveX: 1, moveY: 0, punch: true }); // duplicate held punch suppressed
+
+    expect(ws.sent).toHaveLength(2);
+    expect(parseClientMessage(ws.sent[0])).toEqual({
+      type: 'input',
+      seq: 1,
+      input: { moveX: 1, moveY: 0, punch: false },
+    });
+    expect(parseClientMessage(ws.sent[1])).toEqual({
+      type: 'input',
+      seq: 2,
+      input: { moveX: 1, moveY: 0, punch: true },
+    });
+
+    // Receive match_end and verify result + terminal events
+    const result: MatchResult = {
+      roomCode: 'ABCD',
+      leftSkinId: '01',
+      rightSkinId: '02',
+      leftScore: 50,
+      rightScore: 10,
+      outcome: { winner: 'left', reason: 'ko' },
+      durationTicks: 1200,
+    };
+    ws.emitServer({
+      type: 'match_end',
+      result,
+      state: { ...matchState, status: 'finished', outcome: result.outcome },
+      events: [{ type: 'match-ended', outcome: result.outcome, tick: 1200 }],
+      lastProcessedSeq: { left: 2, right: 0 },
+    });
+
+    expect(client.getState().phase).toBe('ended');
+    expect(client.getState().matchResult).toEqual(result);
+    expect(receivedEvents).toEqual([
+      { type: 'bell', tick: 90 },
+      { type: 'match-ended', outcome: result.outcome, tick: 1200 },
+    ]);
+
+    client.disconnect();
+  });
+
+  it('surfaces ROOM_NOT_FOUND and ROOM_FULL errors cleanly when joining a room', async () => {
+    const sockets: MockWebSocket[] = [];
+    const client = createWebSocketOnlineClient({
+      baseOrigin: 'https://boxing.example.com',
+      createSocket: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    await client.joinRoom('wxyz');
+    expect(sockets[0].url).toBe('wss://boxing.example.com/ws/rooms/WXYZ');
+
+    sockets[0].emitOpen();
+    sockets[0].emitServer({
+      type: 'error',
+      code: 'ROOM_NOT_FOUND',
+      message: 'Room not found.',
+    });
+    sockets[0].close(4004, 'ROOM_NOT_FOUND');
+
+    expect(client.getState()).toMatchObject({
+      connectionStatus: 'error',
+      errorCode: 'ROOM_NOT_FOUND',
+      errorMessage: 'Room not found.',
+    });
+  });
+
+  it('rejects invalid room codes locally without opening a socket', async () => {
+    const createSocket = vi.fn();
+    const client = createWebSocketOnlineClient({
+      baseOrigin: 'http://localhost:5173',
+      createSocket,
+    });
+
+    await client.joinRoom('0000');
+
+    expect(createSocket).not.toHaveBeenCalled();
+    expect(client.getState()).toMatchObject({
+      connectionStatus: 'error',
+      errorCode: 'ROOM_NOT_FOUND',
+    });
+  });
+});

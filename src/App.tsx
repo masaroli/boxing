@@ -9,18 +9,24 @@ import {
 import { useTouchEnabled } from './components/MobileControls';
 import { AI_DIFFICULTIES } from './engine/aiController';
 import type { MatchEvent } from './engine/matchEngine';
+import {
+  createWebSocketOnlineClient,
+  type OnlineClient,
+} from './online/onlineClient';
+import { OnlineRingScreen } from './screens/OnlineRingScreen';
 import { RingScreen } from './screens/RingScreen';
 import { SelectCharacterScreen } from './screens/SelectCharacterScreen';
 import { TitleScreen } from './screens/TitleScreen';
 import { loadPreferences, savePreferences, type StoredPreferences } from './storage/preferences';
 
-type ScreenId = 'title' | 'select' | 'ring';
+type ScreenId = 'title' | 'select' | 'ring' | 'online';
 
 export interface AppProps {
   readonly audioEngine?: SoundEngine;
+  readonly onlineClient?: OnlineClient;
 }
 
-export function App({ audioEngine }: AppProps = {}) {
+export function App({ audioEngine, onlineClient }: AppProps = {}) {
   const [screen, setScreen] = useState<ScreenId>('title');
   const [hasUnlockedTitle, setHasUnlockedTitle] = useState(false);
   const [prefs, setPrefs] = useState<StoredPreferences>(() => loadPreferences());
@@ -32,11 +38,17 @@ export function App({ audioEngine }: AppProps = {}) {
   );
   const audio = audioEngine ?? ownedAudio!;
 
+  const [ownedOnlineClient] = useState<OnlineClient | null>(() =>
+    onlineClient ? null : createWebSocketOnlineClient(),
+  );
+  const online = onlineClient ?? ownedOnlineClient!;
+
   useEffect(() => {
     return () => {
       ownedAudio?.dispose();
+      ownedOnlineClient?.disconnect();
     };
-  }, [ownedAudio]);
+  }, [ownedAudio, ownedOnlineClient]);
 
   useEffect(() => {
     savePreferences(prefs);
@@ -116,7 +128,7 @@ export function App({ audioEngine }: AppProps = {}) {
     setScreen('title');
   }, [audio]);
 
-  const isTouchRing = screen === 'ring' && touchEnabled;
+  const isTouchRing = (screen === 'ring' || screen === 'online') && touchEnabled;
 
   return (
     <main className={`arcade-backdrop${isTouchRing ? ' arcade-backdrop--touch-ring' : ''}`}>
@@ -139,6 +151,11 @@ export function App({ audioEngine }: AppProps = {}) {
               audio.stopIntroTrack();
               audio.playSfx('menu-confirm');
               setScreen('select');
+            }}
+            onOpenOnlineRoom={() => {
+              audio.stopIntroTrack();
+              audio.playSfx('menu-confirm');
+              setScreen('online');
             }}
           />
         )}
@@ -166,6 +183,18 @@ export function App({ audioEngine }: AppProps = {}) {
             difficulty={prefs.difficulty}
             playerSkin={playerSkin}
             cpuSkin={cpuSkin}
+            muted={prefs.muted}
+            touchEnabled={touchEnabled}
+            onToggleMuted={toggleMuted}
+            onPlaySfx={playSfx}
+            onMatchEvents={handleMatchEvents}
+            onMainScreen={returnToMainScreen}
+          />
+        )}
+
+        {screen === 'online' && (
+          <OnlineRingScreen
+            onlineClient={online}
             muted={prefs.muted}
             touchEnabled={touchEnabled}
             onToggleMuted={toggleMuted}

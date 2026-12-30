@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+import { createMatch } from '../engine/matchEngine';
+import {
+  generateRoomCode,
+  normalizeRoomCode,
+  parseClientMessage,
+  parseServerMessage,
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_LENGTH,
+  serializeMessage,
+  type ClientMessage,
+  type MatchResult,
+  type ServerMessage,
+} from './protocol';
+
+describe('online protocol', () => {
+  describe('room codes', () => {
+    it('generates 4-character uppercase codes excluding ambiguous O, 0, I, 1', () => {
+      expect(ROOM_CODE_LENGTH).toBe(4);
+      expect(ROOM_CODE_ALPHABET).not.toMatch(/[O0I1]/);
+
+      for (let i = 0; i < 64; i++) {
+        const code = generateRoomCode(() => ((i * 7 + 3) % 32) / 32);
+        expect(code).toHaveLength(4);
+        for (const ch of code) {
+          expect(ROOM_CODE_ALPHABET).toContain(ch);
+        }
+      }
+    });
+
+    it('normalizes valid room codes and rejects ambiguous or wrong-length codes', () => {
+      expect(normalizeRoomCode(' ab2c ')).toBe('AB2C');
+      expect(normalizeRoomCode('WXYZ')).toBe('WXYZ');
+      expect(normalizeRoomCode('AB0C')).toBeNull();
+      expect(normalizeRoomCode('ABOC')).toBeNull();
+      expect(normalizeRoomCode('AB1C')).toBeNull();
+      expect(normalizeRoomCode('ABIC')).toBeNull();
+      expect(normalizeRoomCode('ABC')).toBeNull();
+      expect(normalizeRoomCode('ABCDE')).toBeNull();
+      expect(normalizeRoomCode('')).toBeNull();
+    });
+  });
+
+  describe('client message parsing', () => {
+    it('round-trips a valid sequenced 8-way + punch input message', () => {
+      const msg: ClientMessage = {
+        type: 'input',
+        seq: 12,
+        input: { moveX: -1, moveY: 1, punch: true },
+      };
+      expect(parseClientMessage(serializeMessage(msg))).toEqual(msg);
+    });
+
+    it('rejects malformed JSON, unknown types, and out-of-range axes', () => {
+      expect(parseClientMessage('{bad')).toBeNull();
+      expect(parseClientMessage(JSON.stringify({ type: 'unknown' }))).toBeNull();
+      expect(
+        parseClientMessage(
+          JSON.stringify({ type: 'input', seq: -1, input: { moveX: 0, moveY: 0, punch: false } }),
+        ),
+      ).toBeNull();
+      expect(
+        parseClientMessage(
+          JSON.stringify({ type: 'input', seq: 1, input: { moveX: 2, moveY: 0, punch: false } }),
+        ),
+      ).toBeNull();
+      expect(
+        parseClientMessage(
+          JSON.stringify({ type: 'input', seq: 1, input: { moveX: 0, moveY: 0, punch: 'yes' } }),
+        ),
+      ).toBeNull();
+    });
+  });
+
+  describe('server message parsing', () => {
+    it('round-trips welcome, room_state, snapshot, match_end, and error messages', () => {
+      const state = createMatch({ seed: 42 });
+      const result: MatchResult = {
+        roomCode: 'ABCD',
+        leftSkinId: '01',
+        rightSkinId: '02',
+        leftScore: 50,
+        rightScore: 12,
+        outcome: { winner: 'left', reason: 'ko' },
+        durationTicks: 1400,
+      };
+
+      const messages: ServerMessage[] = [
+        {
+          type: 'welcome',
+          roomCode: 'ABCD',
+          seat: 'left',
+          phase: 'waiting',
+          leftSkinId: '01',
+          rightSkinId: '02',
+        },
+        {
+          type: 'room_state',
+          roomCode: 'ABCD',
+          phase: 'playing',
+          connectedSeats: ['left', 'right'],
+          leftSkinId: '01',
+          rightSkinId: '02',
+        },
+        {
+          type: 'snapshot',
+          tick: 2,
+          state,
+          events: [{ type: 'bell', tick: 90 }],
+          lastProcessedSeq: { left: 4, right: 3 },
+        },
+        {
+          type: 'match_end',
+          result,
+          state,
+          events: [{ type: 'match-ended', outcome: { winner: 'left', reason: 'ko' }, tick: 1400 }],
+          lastProcessedSeq: { left: 99, right: 88 },
+        },
+        {
+          type: 'error',
+          code: 'ROOM_FULL',
+          message: 'Room is already full.',
+        },
+      ];
+
+      for (const message of messages) {
+        expect(parseServerMessage(serializeMessage(message))).toEqual(message);
+      }
+    });
+
+    it('rejects malformed or unknown server payloads', () => {
+      expect(parseServerMessage('not json')).toBeNull();
+      expect(parseServerMessage(JSON.stringify({ type: 'error', code: 'BOGUS' }))).toBeNull();
+      expect(parseServerMessage(JSON.stringify({ type: 'welcome', seat: 'center' }))).toBeNull();
+    });
+  });
+});
