@@ -13,14 +13,15 @@ import {
   stepMatch,
   TICK_RATE,
   type MatchEvent,
-  type MatchOutcome,
   type MatchState,
-  type StreakCallout,
 } from './engine/matchEngine';
 import { createKeyboardController, type KeyboardController } from './input/keyboardInput';
 import { combinePlayerInputs, type TouchController } from './input/touchInput';
+import { isSameHud, toHudSnapshot, type HudSnapshot } from './matchHud';
 import { renderMatchRing, type PixelRenderOptions } from './renderer/pixelRenderer';
 import { EMPTY_RING_EFFECTS, stepRingEffects, type RingEffectsState } from './ringEffects';
+
+export type { HudSnapshot } from './matchHud';
 
 const FIXED_STEP_MS = 1000 / TICK_RATE;
 const MAX_FRAME_DELTA_MS = 100;
@@ -32,50 +33,6 @@ export interface MatchSessionConfig {
   readonly paused: boolean;
   readonly touchController?: TouchController;
   readonly onMatchEvents?: (events: readonly MatchEvent[]) => void;
-}
-
-export interface HudSnapshot {
-  readonly leftScore: number;
-  readonly rightScore: number;
-  readonly displaySeconds: number;
-  readonly outcome: MatchOutcome | null;
-  readonly callout: StreakCallout | null;
-  readonly ready: boolean;
-}
-
-function toHudSnapshot(state: MatchState, effects: RingEffectsState): HudSnapshot {
-  const showOutcome =
-    state.outcome?.reason === 'ko' && effects.hitStopTicks > 0 ? null : state.outcome;
-  return {
-    leftScore: state.left.score,
-    rightScore: state.right.score,
-    displaySeconds: Math.ceil(state.ticksRemaining / TICK_RATE),
-    outcome: showOutcome,
-    callout: effects.callout
-      ? { label: effects.callout.label, color: effects.callout.color }
-      : null,
-    ready: state.readyTicksRemaining > 0 && state.status === 'playing',
-  };
-}
-
-function isSameOutcome(a: MatchOutcome | null, b: MatchOutcome | null): boolean {
-  if (a === b) return true;
-  if (a === null || b === null) return false;
-  if (a.reason !== b.reason) return false;
-  if (a.reason === 'draw' || b.reason === 'draw') return true;
-  return a.winner === b.winner;
-}
-
-function isSameHud(a: HudSnapshot, b: HudSnapshot): boolean {
-  return (
-    a.leftScore === b.leftScore &&
-    a.rightScore === b.rightScore &&
-    a.displaySeconds === b.displaySeconds &&
-    a.ready === b.ready &&
-    isSameOutcome(a.outcome, b.outcome) &&
-    a.callout?.label === b.callout?.label &&
-    a.callout?.color === b.callout?.color
-  );
 }
 
 export function useMatchSession(config: MatchSessionConfig) {

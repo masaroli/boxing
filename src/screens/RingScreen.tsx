@@ -4,8 +4,9 @@ import type { SfxId } from '../audio/soundEngine';
 import { TouchPunchButton, VirtualJoystick } from '../components/MobileControls';
 import { SoundIconCanvas } from '../components/PixelCanvases';
 import type { AiDifficulty } from '../engine/aiController';
-import type { MatchEvent, MatchOutcome } from '../engine/matchEngine';
+import type { MatchEvent } from '../engine/matchEngine';
 import { createTouchController } from '../input/touchInput';
+import { formatClock, formatOutcome } from '../matchHud';
 import { RING_VIEW_SIZE } from '../renderer/pixelRenderer';
 import { useMatchSession } from '../useMatchSession';
 
@@ -19,21 +20,6 @@ export interface RingScreenProps {
   readonly onPlaySfx?: (id: SfxId) => void;
   readonly onMatchEvents?: (events: readonly MatchEvent[]) => void;
   readonly onMainScreen: () => void;
-}
-
-function formatClock(totalSeconds: number): string {
-  const clamped = Math.max(0, totalSeconds);
-  const minutes = Math.floor(clamped / 60);
-  const seconds = clamped % 60;
-  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-}
-
-function formatOutcome(outcome: MatchOutcome): string {
-  if (outcome.reason === 'draw') {
-    return 'DRAW';
-  }
-  const label = outcome.winner === 'left' ? 'YOU WIN' : 'YOU LOSE';
-  return outcome.reason === 'ko' ? `${label} — K.O.!` : `${label} — DECISION`;
 }
 
 export function RingScreen({

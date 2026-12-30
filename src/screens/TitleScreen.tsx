@@ -20,6 +20,7 @@ export interface TitleScreenProps {
   readonly onCycleDifficulty: (delta?: 1 | -1) => void;
   readonly onPlaySfx?: (id: SfxId) => void;
   readonly onSelectCharacter: () => void;
+  readonly onOpenOnlineRoom?: () => void;
 }
 
 const DEFAULT_SELECTED_ITEM: Record<Exclude<IntroPhase, 'attract'>, IntroMenuItemId> = {
@@ -36,6 +37,7 @@ export function TitleScreen({
   onCycleDifficulty,
   onPlaySfx,
   onSelectCharacter,
+  onOpenOnlineRoom,
 }: TitleScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [phase, setPhase] = useState<IntroPhase>(initialPhase);
@@ -220,6 +222,18 @@ export function TitleScreen({
               />
             ))}
           </div>
+        )}
+        {phase === 'menu' && onOpenOnlineRoom && (
+          <button
+            type="button"
+            className="title-online-trigger"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenOnlineRoom();
+            }}
+          >
+            ONLINE ROOM
+          </button>
         )}
       </div>
     </section>
