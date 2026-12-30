@@ -24,7 +24,6 @@ body {
 }
 
 .arcade-shell {
-  width: min(960px, 96vw);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -33,8 +32,6 @@ body {
 }
 
 .hud {
-  width: 100%;
-  max-width: 640px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -64,8 +61,8 @@ body {
 
 .ring-stage {
   position: relative;
-  width: min(640px, 100%);
-  aspect-ratio: 16 / 9;
+  display: inline-flex;
+  box-sizing: content-box;
   border: 3px solid #334155;
   border-radius: 6px;
   overflow: hidden;
@@ -73,11 +70,9 @@ body {
 }
 
 .ring-canvas {
-  width: 100%;
-  height: 100%;
   display: block;
-  image-rendering: pixelated;
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
 
 .result-overlay {

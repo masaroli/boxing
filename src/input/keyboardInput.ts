@@ -16,16 +16,35 @@ const PREVENT_DEFAULT_CODES = new Set([
 
 export interface KeyboardController {
   readInput(): PlayerInput;
+  reset(): void;
   dispose(): void;
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'A';
 }
 
 export function createKeyboardController(target: Window = window): KeyboardController {
   const pressed = new Set<string>();
+  let punchLatched = false;
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (isInteractiveTarget(event.target) && (event.code === 'Space' || event.code === 'Enter')) {
+      return;
+    }
+
     if (PREVENT_DEFAULT_CODES.has(event.code)) {
       event.preventDefault();
     }
+
+    if (PUNCH_CODES.has(event.code) && !event.repeat && !pressed.has(event.code)) {
+      punchLatched = true;
+    }
+
     pressed.add(event.code);
   };
 
@@ -35,6 +54,7 @@ export function createKeyboardController(target: Window = window): KeyboardContr
 
   const onBlur = () => {
     pressed.clear();
+    punchLatched = false;
   };
 
   target.addEventListener('keydown', onKeyDown);
@@ -48,17 +68,23 @@ export function createKeyboardController(target: Window = window): KeyboardContr
       const left = hasAny(pressed, LEFT_CODES);
       const right = hasAny(pressed, RIGHT_CODES);
 
-      const moveX: AxisInput = (right ? 1 : 0) - (left ? 1 : 0) as AxisInput;
-      const moveY: AxisInput = (down ? 1 : 0) - (up ? 1 : 0) as AxisInput;
-      const punch = hasAny(pressed, PUNCH_CODES);
+      const moveX = ((right ? 1 : 0) - (left ? 1 : 0)) as AxisInput;
+      const moveY = ((down ? 1 : 0) - (up ? 1 : 0)) as AxisInput;
+      const punch = punchLatched || hasAny(pressed, PUNCH_CODES);
+      punchLatched = false;
 
       return { moveX, moveY, punch };
+    },
+    reset() {
+      pressed.clear();
+      punchLatched = false;
     },
     dispose() {
       target.removeEventListener('keydown', onKeyDown);
       target.removeEventListener('keyup', onKeyUp);
       target.removeEventListener('blur', onBlur);
       pressed.clear();
+      punchLatched = false;
     },
   };
 }

@@ -16,6 +16,13 @@ export const RING_BOUNDS = {
 export const FIGHTER_RADIUS = 10;
 export const MIN_FIGHTER_SEPARATION = FIGHTER_RADIUS * 2 + 2;
 
+export const PLAYABLE_BOUNDS = {
+  minX: RING_BOUNDS.left + FIGHTER_RADIUS,
+  maxX: RING_BOUNDS.right - FIGHTER_RADIUS,
+  minY: RING_BOUNDS.top + FIGHTER_RADIUS,
+  maxY: RING_BOUNDS.bottom - FIGHTER_RADIUS,
+} as const;
+
 const CARDINAL_SPEED = 1.5;
 const DIAGONAL_SPEED = 1.0625; // exact binary fraction (~1.5 / sqrt(2)) for deterministic stepping
 
@@ -24,8 +31,8 @@ const PUNCH_ACTIVE_TICKS = 4;
 const PUNCH_RECOVER_TICKS = 7;
 const PUNCH_COOLDOWN_TICKS = 4;
 
-const POWER_PUNCH_MAX_RANGE = 30;
-const JAB_MAX_RANGE = 46;
+export const POWER_PUNCH_MAX_RANGE = 26;
+export const JAB_MAX_RANGE = 38;
 const PUNCH_VERTICAL_REACH = 18;
 
 export type AxisInput = -1 | 0 | 1;
@@ -61,10 +68,9 @@ export interface FighterState {
   readonly prevPunchPressed: boolean;
 }
 
-export interface MatchOutcome {
-  readonly winner: FighterSide | 'draw';
-  readonly reason: 'ko' | 'decision' | 'draw';
-}
+export type MatchOutcome =
+  | { readonly reason: 'draw' }
+  | { readonly reason: 'ko' | 'decision'; readonly winner: FighterSide };
 
 export type MatchEvent =
   | { readonly type: 'punch-thrown'; readonly attacker: FighterSide; readonly arm: Arm; readonly tick: number }
@@ -95,6 +101,12 @@ export interface StepResult {
   readonly events: readonly MatchEvent[];
 }
 
+export function getArmOrientation(side: FighterSide): { readonly top: Arm; readonly bottom: Arm } {
+  return side === 'left'
+    ? { top: 'left', bottom: 'right' }
+    : { top: 'right', bottom: 'left' };
+}
+
 export function nextRandom(rngState: number): { value: number; nextState: number } {
   const nextState = (Math.imul(rngState, 1664525) + 1013904223) >>> 0;
   return {
@@ -113,7 +125,7 @@ export function createMatch(options?: { seed?: number }): MatchState {
     status: 'playing',
     outcome: null,
     seed,
-    rngState: seed === 0 ? 1 : seed,
+    rngState: seed,
     left: {
       side: 'left',
       x: 118,
@@ -143,16 +155,8 @@ function clamp(value: number, min: number, max: number): number {
 
 function moveFighter(fighter: FighterState, input: PlayerInput): FighterState {
   const speed = input.moveX !== 0 && input.moveY !== 0 ? DIAGONAL_SPEED : CARDINAL_SPEED;
-  const nextX = clamp(
-    fighter.x + input.moveX * speed,
-    RING_BOUNDS.left + FIGHTER_RADIUS,
-    RING_BOUNDS.right - FIGHTER_RADIUS,
-  );
-  const nextY = clamp(
-    fighter.y + input.moveY * speed,
-    RING_BOUNDS.top + FIGHTER_RADIUS,
-    RING_BOUNDS.bottom - FIGHTER_RADIUS,
-  );
+  const nextX = clamp(fighter.x + input.moveX * speed, PLAYABLE_BOUNDS.minX, PLAYABLE_BOUNDS.maxX);
+  const nextY = clamp(fighter.y + input.moveY * speed, PLAYABLE_BOUNDS.minY, PLAYABLE_BOUNDS.maxY);
 
   return {
     ...fighter,
@@ -161,11 +165,68 @@ function moveFighter(fighter: FighterState, input: PlayerInput): FighterState {
   };
 }
 
-function selectAutoArm(attacker: FighterState, defender: FighterState): Arm {
-  if (attacker.side === 'left') {
-    return defender.y > attacker.y ? 'right' : 'left';
+function resolveFighterSeparation(
+  prevLeft: FighterState,
+  prevRight: FighterState,
+  movedLeft: FighterState,
+  movedRight: FighterState,
+): { left: FighterState; right: FighterState } {
+  if (movedRight.x >= movedLeft.x + MIN_FIGHTER_SEPARATION) {
+    return { left: movedLeft, right: movedRight };
   }
-  return defender.y > attacker.y ? 'left' : 'right';
+
+  const leftAdvanced = movedLeft.x > prevLeft.x;
+  const rightAdvanced = movedRight.x < prevRight.x;
+
+  let nextLeftX = movedLeft.x;
+  let nextRightX = movedRight.x;
+
+  if (leftAdvanced && !rightAdvanced) {
+    // Stop left mover at stationary right opponent's boundary without shoving them
+    nextLeftX = clamp(
+      movedRight.x - MIN_FIGHTER_SEPARATION,
+      PLAYABLE_BOUNDS.minX,
+      PLAYABLE_BOUNDS.maxX - MIN_FIGHTER_SEPARATION,
+    );
+  } else if (rightAdvanced && !leftAdvanced) {
+    // Stop right mover at stationary left opponent's boundary without shoving them
+    nextRightX = clamp(
+      movedLeft.x + MIN_FIGHTER_SEPARATION,
+      PLAYABLE_BOUNDS.minX + MIN_FIGHTER_SEPARATION,
+      PLAYABLE_BOUNDS.maxX,
+    );
+  } else {
+    const overlap = movedLeft.x + MIN_FIGHTER_SEPARATION - movedRight.x;
+    const half = overlap / 2;
+    nextLeftX = clamp(
+      movedLeft.x - half,
+      PLAYABLE_BOUNDS.minX,
+      PLAYABLE_BOUNDS.maxX - MIN_FIGHTER_SEPARATION,
+    );
+    nextRightX = clamp(
+      movedRight.x + half,
+      PLAYABLE_BOUNDS.minX + MIN_FIGHTER_SEPARATION,
+      PLAYABLE_BOUNDS.maxX,
+    );
+  }
+
+  if (nextRightX - nextLeftX < MIN_FIGHTER_SEPARATION) {
+    if (nextLeftX <= PLAYABLE_BOUNDS.minX) {
+      nextRightX = nextLeftX + MIN_FIGHTER_SEPARATION;
+    } else {
+      nextLeftX = nextRightX - MIN_FIGHTER_SEPARATION;
+    }
+  }
+
+  return {
+    left: { ...movedLeft, x: nextLeftX },
+    right: { ...movedRight, x: nextRightX },
+  };
+}
+
+function selectAutoArm(attacker: FighterState, defender: FighterState): Arm {
+  const arms = getArmOrientation(attacker.side);
+  return defender.y > attacker.y ? arms.bottom : arms.top;
 }
 
 function advancePunch(
@@ -207,42 +268,6 @@ function advancePunch(
     punch,
     punchCooldownTicks: cooldown,
     prevPunchPressed: input.punch,
-  };
-}
-
-function resolveFighterSeparation(
-  left: FighterState,
-  right: FighterState,
-): { left: FighterState; right: FighterState } {
-  const minRightX = left.x + MIN_FIGHTER_SEPARATION;
-  if (right.x >= minRightX) {
-    return { left, right };
-  }
-
-  const overlap = minRightX - right.x;
-  const half = overlap / 2;
-  let nextLeftX = clamp(
-    left.x - half,
-    RING_BOUNDS.left + FIGHTER_RADIUS,
-    RING_BOUNDS.right - FIGHTER_RADIUS - MIN_FIGHTER_SEPARATION,
-  );
-  let nextRightX = clamp(
-    right.x + half,
-    RING_BOUNDS.left + FIGHTER_RADIUS + MIN_FIGHTER_SEPARATION,
-    RING_BOUNDS.right - FIGHTER_RADIUS,
-  );
-
-  if (nextRightX - nextLeftX < MIN_FIGHTER_SEPARATION) {
-    if (nextLeftX <= RING_BOUNDS.left + FIGHTER_RADIUS) {
-      nextRightX = nextLeftX + MIN_FIGHTER_SEPARATION;
-    } else {
-      nextLeftX = nextRightX - MIN_FIGHTER_SEPARATION;
-    }
-  }
-
-  return {
-    left: { ...left, x: nextLeftX },
-    right: { ...right, x: nextRightX },
   };
 }
 
@@ -293,7 +318,7 @@ function resolveOutcome(
   const rightKo = right.score >= KO_SCORE;
 
   if (leftKo && rightKo) {
-    return { winner: 'draw', reason: 'draw' };
+    return { reason: 'draw' };
   }
   if (leftKo) {
     return { winner: 'left', reason: 'ko' };
@@ -309,7 +334,7 @@ function resolveOutcome(
     if (right.score > left.score) {
       return { winner: 'right', reason: 'decision' };
     }
-    return { winner: 'draw', reason: 'draw' };
+    return { reason: 'draw' };
   }
 
   return null;
@@ -330,7 +355,7 @@ export function stepMatch(
 
   const movedLeft = moveFighter(state.left, leftInput);
   const movedRight = moveFighter(state.right, rightInput);
-  const separated = resolveFighterSeparation(movedLeft, movedRight);
+  const separated = resolveFighterSeparation(state.left, state.right, movedLeft, movedRight);
 
   let left = advancePunch(separated.left, separated.right, leftInput, nextTick, events);
   let right = advancePunch(separated.right, separated.left, rightInput, nextTick, events);

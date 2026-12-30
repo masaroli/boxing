@@ -11,15 +11,6 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
     lineWidth: 1,
     fillRect: vi.fn(),
     strokeRect: vi.fn(),
-    beginPath: vi.fn(),
-    arc: vi.fn(),
-    fill: vi.fn(),
-    stroke: vi.fn(),
-    moveTo: vi.fn(),
-    lineTo: vi.fn(),
-    clearRect: vi.fn(),
-    save: vi.fn(),
-    restore: vi.fn(),
   } as unknown as CanvasRenderingContext2D;
 }
 
@@ -34,12 +25,19 @@ describe('App playable ring tracer bullet', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders the ring canvas, 0-0 scores, and 1:00 clock, then scores punches via keyboard and ends on 50pt KO with rematch', () => {
+  it('renders an integer-scaled ring canvas, 0-0 scores, and 1:00 clock, then scores punches via keyboard and ends on 50pt KO', () => {
     render(<App />);
 
     const canvas = screen.getByTestId('ring-canvas') as HTMLCanvasElement;
     expect(canvas.width).toBe(ARENA_WIDTH);
     expect(canvas.height).toBe(ARENA_HEIGHT);
+
+    const cssWidth = parseInt(canvas.style.width, 10);
+    const cssHeight = parseInt(canvas.style.height, 10);
+    expect(cssWidth % ARENA_WIDTH).toBe(0);
+    expect(cssHeight % ARENA_HEIGHT).toBe(0);
+    expect(cssWidth / ARENA_WIDTH).toBe(cssHeight / ARENA_HEIGHT);
+
     expect(screen.getByTestId('score-left')).toHaveTextContent('0');
     expect(screen.getByTestId('score-right')).toHaveTextContent('0');
     expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
@@ -51,26 +49,22 @@ describe('App playable ring tracer bullet', () => {
     });
     fireEvent.keyUp(window, { code: 'ArrowRight' });
 
-    // Clock has counted down below 1:00
     expect(screen.getByTestId('match-clock')).not.toHaveTextContent('1:00');
 
-    // Throw repeated close punches with Space until 50-point KO
+    // Throw repeated fast punch taps with Space until 50-point KO (verifies sub-frame taps are latched)
     for (let i = 0; i < 30; i++) {
       fireEvent.keyDown(window, { code: 'Space' });
-      act(() => {
-        vi.advanceTimersByTime(50);
-      });
       fireEvent.keyUp(window, { code: 'Space' });
       act(() => {
-        vi.advanceTimersByTime(320);
+        vi.advanceTimersByTime(360);
       });
     }
 
     expect(screen.getByTestId('score-left')).toHaveTextContent('50');
     expect(screen.getByRole('status')).toHaveTextContent(/K\.O\./i);
 
-    // Rematch resets scores and clock cleanly
-    fireEvent.click(screen.getByRole('button', { name: /rematch/i }));
+    // Play Again resets scores and clock cleanly
+    fireEvent.click(screen.getByRole('button', { name: /play again/i }));
     expect(screen.getByTestId('score-left')).toHaveTextContent('0');
     expect(screen.getByTestId('score-right')).toHaveTextContent('0');
     expect(screen.getByTestId('match-clock')).toHaveTextContent('1:00');
@@ -87,22 +81,32 @@ describe('App playable ring tracer bullet', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/draw/i);
   });
 
-  it('supports WASD movement and J key to land a 1-point long jab', () => {
+  it('supports WASD movement and J / Enter punch keys to land a 1-point long jab', () => {
     render(<App />);
 
-    // Move into long jab range (~40px away from opponent) using KeyD
+    // Move into long jab range (~33px away from opponent) using KeyD
     fireEvent.keyDown(window, { code: 'KeyD' });
     act(() => {
-      vi.advanceTimersByTime(500);
+      vi.advanceTimersByTime(560);
     });
     fireEvent.keyUp(window, { code: 'KeyD' });
 
+    // Fast tap KeyJ
     fireEvent.keyDown(window, { code: 'KeyJ' });
-    act(() => {
-      vi.advanceTimersByTime(250);
-    });
     fireEvent.keyUp(window, { code: 'KeyJ' });
+    act(() => {
+      vi.advanceTimersByTime(360);
+    });
 
     expect(screen.getByTestId('score-left')).toHaveTextContent('1');
+
+    // Fast tap Enter
+    fireEvent.keyDown(window, { code: 'Enter' });
+    fireEvent.keyUp(window, { code: 'Enter' });
+    act(() => {
+      vi.advanceTimersByTime(360);
+    });
+
+    expect(screen.getByTestId('score-left')).toHaveTextContent('2');
   });
 });

@@ -1,6 +1,7 @@
 import {
   ARENA_HEIGHT,
   ARENA_WIDTH,
+  getArmOrientation,
   RING_BOUNDS,
   type Arm,
   type FighterState,
@@ -25,6 +26,10 @@ const RIGHT_PALETTE: PlaceholderPalette = {
   glove: '#3b82f6',
 };
 
+const RESTING_REACH = 10;
+const TORSO_HALF_WIDTH = 6;
+const GLOVE_HALF_SIZE = 3;
+
 function getPunchExtension(fighter: FighterState, arm: Arm): number {
   if (!fighter.punch || fighter.punch.arm !== arm) {
     return 0;
@@ -33,9 +38,10 @@ function getPunchExtension(fighter: FighterState, arm: Arm): number {
     case 'windup':
       return -3;
     case 'active':
-      return 18;
+      // RESTING_REACH (10) + 19 + GLOVE_HALF_SIZE (3) + TORSO_HALF_WIDTH (6) = 38 (matches JAB_MAX_RANGE)
+      return 19;
     case 'recover':
-      return 7;
+      return 8;
   }
 }
 
@@ -50,28 +56,27 @@ function drawBoxer(
 
   // Top-down shoulders/torso
   ctx.fillStyle = palette.body;
-  ctx.fillRect(cx - 5, cy - 11, 10, 22);
+  ctx.fillRect(cx - TORSO_HALF_WIDTH, cy - 11, TORSO_HALF_WIDTH * 2, 22);
 
-  // Top arm & bottom arm mapping matches fighter facing direction
-  const topArm: Arm = fighter.side === 'left' ? 'left' : 'right';
-  const bottomArm: Arm = fighter.side === 'left' ? 'right' : 'left';
+  const arms = getArmOrientation(fighter.side);
+  const topReach = RESTING_REACH + getPunchExtension(fighter, arms.top);
+  const bottomReach = RESTING_REACH + getPunchExtension(fighter, arms.bottom);
 
-  const topReach = 10 + getPunchExtension(fighter, topArm);
-  const bottomReach = 10 + getPunchExtension(fighter, bottomArm);
-
-  // Arms
-  ctx.fillStyle = palette.body;
   const drawArm = (shoulderY: number, reach: number) => {
     const startX = cx + facing * 2;
     const endX = cx + facing * reach;
     const minX = Math.min(startX, endX);
     const width = Math.max(4, Math.abs(endX - startX));
+    ctx.fillStyle = palette.body;
     ctx.fillRect(minX, shoulderY - 2, width, 4);
 
-    // Glove
     ctx.fillStyle = palette.glove;
-    ctx.fillRect(endX - 3, shoulderY - 3, 6, 6);
-    ctx.fillStyle = palette.body;
+    ctx.fillRect(
+      endX - GLOVE_HALF_SIZE,
+      shoulderY - GLOVE_HALF_SIZE,
+      GLOVE_HALF_SIZE * 2,
+      GLOVE_HALF_SIZE * 2,
+    );
   };
 
   drawArm(cy - 9, topReach);

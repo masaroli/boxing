@@ -7,8 +7,41 @@ import {
   ROUND_DURATION_TICKS,
   stepMatch,
   type MatchEvent,
+  type MatchState,
   type PlayerInput,
 } from './matchEngine';
+
+function stepTicks(
+  initial: MatchState,
+  ticks: number,
+  leftInput: PlayerInput = IDLE_INPUT,
+  rightInput: PlayerInput = IDLE_INPUT,
+): { state: MatchState; events: MatchEvent[] } {
+  let state = initial;
+  const events: MatchEvent[] = [];
+  for (let i = 0; i < ticks; i++) {
+    const result = stepMatch(state, leftInput, rightInput);
+    state = result.state;
+    events.push(...result.events);
+  }
+  return { state, events };
+}
+
+function throwAndSettle(
+  initial: MatchState,
+  side: 'left' | 'right',
+): { state: MatchState; events: MatchEvent[] } {
+  const punchInput: PlayerInput = { moveX: 0, moveY: 0, punch: true };
+  const start =
+    side === 'left'
+      ? stepMatch(initial, punchInput, IDLE_INPUT)
+      : stepMatch(initial, IDLE_INPUT, punchInput);
+  const rest = stepTicks(start.state, 20);
+  return {
+    state: rest.state,
+    events: [...start.events, ...rest.events],
+  };
+}
 
 describe('matchEngine', () => {
   it('initializes a 1:00 bout with both boxers inside the ring at 0-0 and moves in 8 directions clamped to ring bounds', () => {
@@ -22,50 +55,44 @@ describe('matchEngine', () => {
     expect(initial.left.x).toBeLessThan(initial.right.x);
 
     // Move left boxer diagonally up-right for 10 ticks
-    let state = initial;
-    for (let i = 0; i < 10; i++) {
-      state = stepMatch(state, { moveX: 1, moveY: -1, punch: false }, IDLE_INPUT).state;
-    }
+    let state = stepTicks(initial, 10, { moveX: 1, moveY: -1, punch: false }).state;
 
     expect(state.left.x).toBeGreaterThan(initial.left.x);
     expect(state.left.y).toBeLessThan(initial.left.y);
     expect(state.ticksRemaining).toBe(ROUND_DURATION_TICKS - 10);
 
     // Push hard into top-left corner — must remain clamped inside ring bounds
-    for (let i = 0; i < 200; i++) {
-      state = stepMatch(state, { moveX: -1, moveY: -1, punch: false }, IDLE_INPUT).state;
-    }
+    state = stepTicks(state, 200, { moveX: -1, moveY: -1, punch: false }).state;
 
     expect(state.left.x).toBeGreaterThanOrEqual(RING_BOUNDS.left);
     expect(state.left.y).toBeGreaterThanOrEqual(RING_BOUNDS.top);
   });
 
+  it('stops an advancing boxer at separation distance without shoving a stationary opponent', () => {
+    const initial = createMatch({ seed: 9 });
+    const startRightX = initial.right.x;
+
+    // Walk left boxer forward aggressively for 100 ticks while right boxer stands still
+    const afterPush = stepTicks(initial, 100, { moveX: 1, moveY: 0, punch: false }).state;
+
+    expect(afterPush.right.x).toBe(startRightX);
+    expect(afterPush.left.x).toBeLessThan(afterPush.right.x);
+  });
+
   it('auto-selects left or right arm from vertical alignment and scores 1pt at long jab range vs 2pt at close power range', () => {
-    // Long-range jab: step left boxer closer until within jab range, align slightly above opponent so bottom (right) arm is closest
-    let state = createMatch({ seed: 7 });
-    // Move left boxer right 30 ticks (~45px closer: 118 -> 163, distance 202 - 163 = 39px = long jab range)
+    // Move left boxer right 34 ticks (+51px: 118 -> 169, distance 202 - 169 = 33px = long jab range)
     // and slightly up 6 ticks so opponent is below left boxer's centerline
-    for (let i = 0; i < 6; i++) {
-      state = stepMatch(state, { moveX: 0, moveY: -1, punch: false }, IDLE_INPUT).state;
-    }
-    for (let i = 0; i < 30; i++) {
-      state = stepMatch(state, { moveX: 1, moveY: 0, punch: false }, IDLE_INPUT).state;
-    }
+    let state = createMatch({ seed: 7 });
+    state = stepTicks(state, 6, { moveX: 0, moveY: -1, punch: false }).state;
+    state = stepTicks(state, 34, { moveX: 1, moveY: 0, punch: false }).state;
 
-    const jabEvents = [];
-    let stepResult = stepMatch(state, { moveX: 0, moveY: 0, punch: true }, IDLE_INPUT);
-    state = stepResult.state;
-    jabEvents.push(...stepResult.events);
-    for (let i = 0; i < 20; i++) {
-      stepResult = stepMatch(state, IDLE_INPUT, IDLE_INPUT);
-      state = stepResult.state;
-      jabEvents.push(...stepResult.events);
-    }
+    const jab = throwAndSettle(state, 'left');
+    state = jab.state;
 
-    expect(jabEvents).toContainEqual(
+    expect(jab.events).toContainEqual(
       expect.objectContaining({ type: 'punch-thrown', attacker: 'left', arm: 'right' }),
     );
-    expect(jabEvents).toContainEqual(
+    expect(jab.events).toContainEqual(
       expect.objectContaining({
         type: 'punch-landed',
         attacker: 'left',
@@ -77,27 +104,16 @@ describe('matchEngine', () => {
     expect(state.left.score).toBe(1);
 
     // Move right into close power range and slightly below opponent so top (left) arm is closest
-    for (let i = 0; i < 12; i++) {
-      state = stepMatch(state, { moveX: 0, moveY: 1, punch: false }, IDLE_INPUT).state;
-    }
-    for (let i = 0; i < 25; i++) {
-      state = stepMatch(state, { moveX: 1, moveY: 0, punch: false }, IDLE_INPUT).state;
-    }
+    state = stepTicks(state, 12, { moveX: 0, moveY: 1, punch: false }).state;
+    state = stepTicks(state, 20, { moveX: 1, moveY: 0, punch: false }).state;
 
-    const powerEvents = [];
-    stepResult = stepMatch(state, { moveX: 0, moveY: 0, punch: true }, IDLE_INPUT);
-    state = stepResult.state;
-    powerEvents.push(...stepResult.events);
-    for (let i = 0; i < 20; i++) {
-      stepResult = stepMatch(state, IDLE_INPUT, IDLE_INPUT);
-      state = stepResult.state;
-      powerEvents.push(...stepResult.events);
-    }
+    const power = throwAndSettle(state, 'left');
+    state = power.state;
 
-    expect(powerEvents).toContainEqual(
+    expect(power.events).toContainEqual(
       expect.objectContaining({ type: 'punch-thrown', attacker: 'left', arm: 'left' }),
     );
-    expect(powerEvents).toContainEqual(
+    expect(power.events).toContainEqual(
       expect.objectContaining({
         type: 'punch-landed',
         attacker: 'left',
@@ -110,13 +126,9 @@ describe('matchEngine', () => {
   });
 
   it('ends the bout immediately by K.O. when a fighter reaches 50 points and freezes subsequent ticks', () => {
-    let state = createMatch({ seed: 11 });
-    // Close right in for 2pt power punches
-    for (let i = 0; i < 60; i++) {
-      state = stepMatch(state, { moveX: 1, moveY: 0, punch: false }, IDLE_INPUT).state;
-    }
+    let state = stepTicks(createMatch({ seed: 11 }), 60, { moveX: 1, moveY: 0, punch: false }).state;
 
-    const allEvents = [];
+    const allEvents: MatchEvent[] = [];
     for (let i = 0; i < 600 && state.status === 'playing'; i++) {
       const punch = i % 2 === 0;
       const result = stepMatch(state, { moveX: 0, moveY: 0, punch }, IDLE_INPUT);
@@ -142,41 +154,33 @@ describe('matchEngine', () => {
   });
 
   it('ends by decision when time expires with a leader and as a draw when tied at 0:00', () => {
-    // Draw at 0:00 with no hits
-    let drawState = createMatch({ seed: 3 });
-    let lastDrawEvents: MatchEvent[] = [];
-    for (let i = 0; i < ROUND_DURATION_TICKS; i++) {
-      const result = stepMatch(drawState, IDLE_INPUT, IDLE_INPUT);
-      drawState = result.state;
-      lastDrawEvents = [...result.events];
-    }
+    const drawRun = stepTicks(createMatch({ seed: 3 }), ROUND_DURATION_TICKS);
 
-    expect(drawState.ticksRemaining).toBe(0);
-    expect(drawState.status).toBe('finished');
-    expect(drawState.outcome).toEqual({ winner: 'draw', reason: 'draw' });
-    expect(lastDrawEvents).toContainEqual(
+    expect(drawRun.state.ticksRemaining).toBe(0);
+    expect(drawRun.state.status).toBe('finished');
+    expect(drawRun.state.outcome).toEqual({ reason: 'draw' });
+    expect(drawRun.events).toContainEqual(
       expect.objectContaining({
         type: 'match-ended',
-        outcome: { winner: 'draw', reason: 'draw' },
+        outcome: { reason: 'draw' },
       }),
     );
 
     // Decision win for right fighter when right lands a hit before 0:00
-    let decisionState = createMatch({ seed: 5 });
-    for (let i = 0; i < 60; i++) {
-      decisionState = stepMatch(decisionState, IDLE_INPUT, { moveX: -1, moveY: 0, punch: false }).state;
-    }
-    decisionState = stepMatch(decisionState, IDLE_INPUT, { moveX: 0, moveY: 0, punch: true }).state;
-    while (decisionState.status === 'playing') {
-      decisionState = stepMatch(decisionState, IDLE_INPUT, IDLE_INPUT).state;
-    }
+    let decisionState = stepTicks(createMatch({ seed: 5 }), 60, IDLE_INPUT, {
+      moveX: -1,
+      moveY: 0,
+      punch: false,
+    }).state;
+    decisionState = throwAndSettle(decisionState, 'right').state;
+    decisionState = stepTicks(decisionState, decisionState.ticksRemaining).state;
 
     expect(decisionState.ticksRemaining).toBe(0);
     expect(decisionState.right.score).toBeGreaterThan(decisionState.left.score);
     expect(decisionState.outcome).toEqual({ winner: 'right', reason: 'decision' });
   });
 
-  it('replays identically from the same seed and input log and advances seeded randomness deterministically', () => {
+  it('replays identically from the same seed and input log and preserves distinct seeded PRNG streams including seed 0', () => {
     const script: Array<{ left: PlayerInput; right: PlayerInput }> = [];
     for (let tick = 0; tick < 180; tick++) {
       script.push({
@@ -211,13 +215,15 @@ describe('matchEngine', () => {
     expect(runA.events).toEqual(runB.events);
     expect(runA.state.left.score + runA.state.right.score).toBeGreaterThan(0);
 
-    // Seeded PRNG yields identical sequence for identical seed and differs for different seeds
-    const seq1a = nextRandom(1337);
-    const seq1b = nextRandom(1337);
-    const seq2 = nextRandom(9001);
-    expect(seq1a).toEqual(seq1b);
-    expect(seq1a.value).toBeGreaterThanOrEqual(0);
-    expect(seq1a.value).toBeLessThan(1);
-    expect(seq1a.value).not.toBe(seq2.value);
+    // Seed 0 and seed 1 must stay distinct, while identical seeds repeat identically
+    const zeroMatch = createMatch({ seed: 0 });
+    const oneMatch = createMatch({ seed: 1 });
+    expect(zeroMatch.rngState).toBe(0);
+    expect(oneMatch.rngState).toBe(1);
+
+    const seqZero = nextRandom(zeroMatch.rngState);
+    const seqOne = nextRandom(oneMatch.rngState);
+    expect(seqZero.value).not.toBe(seqOne.value);
+    expect(nextRandom(1337)).toEqual(nextRandom(1337));
   });
 });
