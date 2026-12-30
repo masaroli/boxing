@@ -5,7 +5,7 @@ import { TouchPunchButton, VirtualJoystick } from '../components/MobileControls'
 import { SoundIconCanvas } from '../components/PixelCanvases';
 import type { AiDifficulty } from '../engine/aiController';
 import type { MatchEvent, MatchOutcome } from '../engine/matchEngine';
-import { createTouchController, useTouchEnabled } from '../input/touchInput';
+import { createTouchController } from '../input/touchInput';
 import { RING_VIEW_SIZE } from '../renderer/pixelRenderer';
 import { useMatchSession } from '../useMatchSession';
 
@@ -14,6 +14,7 @@ export interface RingScreenProps {
   readonly playerSkin: BoxerCosmetic;
   readonly cpuSkin: BoxerCosmetic;
   readonly muted: boolean;
+  readonly touchEnabled: boolean;
   readonly onToggleMuted: () => void;
   readonly onPlaySfx?: (id: SfxId) => void;
   readonly onMatchEvents?: (events: readonly MatchEvent[]) => void;
@@ -40,13 +41,13 @@ export function RingScreen({
   playerSkin,
   cpuSkin,
   muted,
+  touchEnabled,
   onToggleMuted,
   onPlaySfx,
   onMatchEvents,
   onMainScreen,
 }: RingScreenProps) {
   const [paused, setPaused] = useState(false);
-  const touchEnabled = useTouchEnabled();
   const [touchController] = useState(() => createTouchController());
 
   const { canvasRef, hud, rematch } = useMatchSession({

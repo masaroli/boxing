@@ -6,6 +6,7 @@ import {
   type SfxId,
   type SoundEngine,
 } from './audio/soundEngine';
+import { useTouchEnabled } from './components/MobileControls';
 import { AI_DIFFICULTIES } from './engine/aiController';
 import type { MatchEvent } from './engine/matchEngine';
 import { RingScreen } from './screens/RingScreen';
@@ -23,6 +24,7 @@ export function App({ audioEngine }: AppProps = {}) {
   const [screen, setScreen] = useState<ScreenId>('title');
   const [hasUnlockedTitle, setHasUnlockedTitle] = useState(false);
   const [prefs, setPrefs] = useState<StoredPreferences>(() => loadPreferences());
+  const touchEnabled = useTouchEnabled();
 
   // Stable SoundEngine instance across React <StrictMode> double-invocation (never orphaned!)
   const [ownedAudio] = useState<SoundEngine | null>(() =>
@@ -107,9 +109,11 @@ export function App({ audioEngine }: AppProps = {}) {
     });
   }, []);
 
+  const isTouchRing = screen === 'ring' && touchEnabled;
+
   return (
-    <main className="arcade-backdrop">
-      <div className="arcade-frame">
+    <main className={`arcade-backdrop${isTouchRing ? ' arcade-backdrop--touch-ring' : ''}`}>
+      <div className={`arcade-frame${isTouchRing ? ' arcade-frame--touch-ring' : ''}`}>
         {screen === 'title' && (
           <TitleScreen
             initialPhase={hasUnlockedTitle ? 'menu' : 'attract'}
@@ -158,6 +162,7 @@ export function App({ audioEngine }: AppProps = {}) {
             playerSkin={playerSkin}
             cpuSkin={cpuSkin}
             muted={prefs.muted}
+            touchEnabled={touchEnabled}
             onToggleMuted={toggleMuted}
             onPlaySfx={playSfx}
             onMatchEvents={handleMatchEvents}

@@ -451,10 +451,25 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
 
     expect(Number(screen.getByTestId('score-left').textContent)).toBeGreaterThan(0);
 
-    // Touch pause button opens and closes Pause overlay cleanly
+    // Touch pause icon opens AND closes Pause overlay cleanly
     fireEvent.click(screen.getByRole('button', { name: /pause match/i }));
     expect(screen.getByText(/^PAUSED$/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^resume$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /resume match/i }));
     expect(screen.queryByText(/^PAUSED$/i)).not.toBeInTheDocument();
+  });
+
+  it('auto-enables touch controls from coarse-pointer device capability without requiring an extra tap in the ring', () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({ matches: query === '(pointer: coarse)' })),
+    );
+    try {
+      render(<App />);
+      navigateToRing();
+      expect(screen.getByRole('application', { name: /8-way movement joystick/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^punch$/i })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

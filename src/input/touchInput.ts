@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+// Pure, framework-agnostic 8-way virtual stick quantization, multi-touch controller,
+// and touch-capability detection mirroring src/input/keyboardInput.ts.
+
 import type { AxisInput, PlayerInput } from '../engine/matchEngine';
 
 export const STICK_DEADZONE_PX = 12;
@@ -28,12 +30,8 @@ const OCTANT_DIRECTIONS: readonly StickDirection[] = [
 ];
 
 /** Quantize a 2D drag offset (px from joystick center) into the exact 8-way Atari movement contract. */
-export function quantizeStickVector(
-  dx: number,
-  dy: number,
-  deadzonePx = STICK_DEADZONE_PX,
-): StickDirection {
-  if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < deadzonePx) {
+export function quantizeStickVector(dx: number, dy: number): StickDirection {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < STICK_DEADZONE_PX) {
     return { moveX: 0, moveY: 0 };
   }
   const octant = ((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8;
@@ -85,29 +83,4 @@ export function detectTouchCapability(): boolean {
     return window.matchMedia('(pointer: coarse)').matches;
   }
   return typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
-}
-
-/** Auto-enables touch controls on touch-capable devices OR upon the first real touch gesture; stays false on desktop. */
-export function useTouchEnabled(): boolean {
-  const [touchEnabled, setTouchEnabled] = useState<boolean>(() => detectTouchCapability());
-
-  useEffect(() => {
-    if (touchEnabled) return;
-
-    const enable = () => setTouchEnabled(true);
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') {
-        setTouchEnabled(true);
-      }
-    };
-
-    window.addEventListener('touchstart', enable, { passive: true, once: true });
-    window.addEventListener('pointerdown', onPointerDown, { passive: true });
-    return () => {
-      window.removeEventListener('touchstart', enable);
-      window.removeEventListener('pointerdown', onPointerDown);
-    };
-  }, [touchEnabled]);
-
-  return touchEnabled;
 }

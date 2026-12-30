@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   combinePlayerInputs,
   createTouchController,
+  detectTouchCapability,
   quantizeStickVector,
   STICK_DEADZONE_PX,
 } from './touchInput';
@@ -59,5 +60,24 @@ describe('8-way virtual stick quantization & touch input controller', () => {
         { moveX: 0, moveY: 0, punch: false },
       ),
     ).toEqual({ moveX: -1, moveY: 1, punch: true });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('detects touch capability via coarse pointer media query while staying false on desktop fine pointer', () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({ matches: query === '(pointer: coarse)' })),
+    );
+    expect(detectTouchCapability()).toBe(true);
+
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: false })),
+    );
+    expect(detectTouchCapability()).toBe(false);
   });
 });

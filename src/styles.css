@@ -61,7 +61,7 @@ button {
 .arcade-frame {
   width: min(432px, 100vw - 1.5rem);
   aspect-ratio: 9 / 16;
-  max-height: calc(100vh - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
   background: #050811;
   border: 3px solid #1e293b;
   border-radius: 10px;
@@ -555,6 +555,11 @@ button {
   overflow: hidden;
 }
 
+/* Portrait touch: ensure square ring leaves full headroom for bottom joystick & punch button even on shorter phones/3:4 tablets */
+.ring-screen--touch .ring-wrap {
+  width: min(98%, calc(100dvh - 235px));
+}
+
 .ring-canvas {
   width: 100%;
   height: 100%;
@@ -786,14 +791,14 @@ button {
     0 4px 8px rgba(7, 25, 41, 0.35);
 }
 
-/* Landscape mobile viewport: joystick flanks left edge, square ring maximizes height in center, punch flanks right edge */
-@media (orientation: landscape) and (max-height: 540px) {
-  .arcade-backdrop {
+/* Landscape touch viewport (phones AND tablets): joystick flanks left edge, square ring maximizes height in center, punch flanks right edge */
+@media (orientation: landscape) {
+  .arcade-backdrop--touch-ring {
     padding: 0;
   }
 
-  .arcade-frame {
-    width: 100vw;
+  .arcade-frame--touch-ring {
+    width: min(100vw, 1080px);
     height: 100dvh;
     max-height: 100dvh;
     aspect-ratio: auto;
@@ -803,7 +808,7 @@ button {
 
   .ring-screen--touch {
     padding: 0.35rem 0.75rem;
-    grid-template-columns: minmax(132px, 1fr) auto minmax(132px, 1fr);
+    grid-template-columns: minmax(136px, 1fr) auto minmax(136px, 1fr);
     grid-template-rows: auto 1fr;
     grid-template-areas:
       'stick hud punch'
@@ -825,7 +830,7 @@ button {
 
   .ring-screen--touch .ring-wrap {
     width: auto;
-    height: min(calc(100dvh - 74px), 56vw);
+    height: min(calc(100dvh - 78px), 58vw);
     aspect-ratio: 1 / 1;
   }
 }

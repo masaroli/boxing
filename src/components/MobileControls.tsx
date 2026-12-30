@@ -1,5 +1,91 @@
-import { useEffect, useRef, useState } from 'react';
-import { quantizeStickVector, type TouchController } from '../input/touchInput';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  detectTouchCapability,
+  quantizeStickVector,
+  type TouchController,
+} from '../input/touchInput';
+
+/** App-level touch detection: stays false on desktop and latches true on coarse-pointer devices or first touch gesture. */
+export function useTouchEnabled(): boolean {
+  const [touchEnabled, setTouchEnabled] = useState<boolean>(() => detectTouchCapability());
+
+  useEffect(() => {
+    if (touchEnabled) return;
+
+    const enable = () => setTouchEnabled(true);
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') {
+        setTouchEnabled(true);
+      }
+    };
+
+    window.addEventListener('touchstart', enable, { passive: true, once: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', enable);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [touchEnabled]);
+
+  return touchEnabled;
+}
+
+interface CapturedPointerOptions<T extends HTMLElement> {
+  readonly disabled: boolean;
+  readonly onDown: (event: ReactPointerEvent<T>) => void;
+  readonly onMove?: (event: ReactPointerEvent<T>) => void;
+  readonly onRelease: () => void;
+}
+
+/** Shared single-active-pointer capture/release hook so stray overlapping touches never cancel active controls. */
+function useCapturedPointer<T extends HTMLElement>({
+  disabled,
+  onDown,
+  onMove,
+  onRelease,
+}: CapturedPointerOptions<T>) {
+  const activePointerRef = useRef<number | null>(null);
+  const onReleaseRef = useRef(onRelease);
+  onReleaseRef.current = onRelease;
+
+  useEffect(() => {
+    if (disabled) {
+      activePointerRef.current = null;
+      onReleaseRef.current();
+    }
+  }, [disabled]);
+
+  const releaseIfActive = (pointerId: number) => {
+    if (activePointerRef.current !== pointerId) return;
+    activePointerRef.current = null;
+    onReleaseRef.current();
+  };
+
+  return {
+    onContextMenu: (e: React.MouseEvent<T>) => e.preventDefault(),
+    onPointerDown: (e: ReactPointerEvent<T>) => {
+      if (disabled || activePointerRef.current !== null) return;
+      e.preventDefault();
+      activePointerRef.current = e.pointerId;
+      if (typeof e.currentTarget.setPointerCapture === 'function') {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic pointer events without an active OS pointer
+        }
+      }
+      onDown(e);
+    },
+    onPointerMove: (e: ReactPointerEvent<T>) => {
+      if (activePointerRef.current !== e.pointerId || !onMove) return;
+      e.preventDefault();
+      onMove(e);
+    },
+    onPointerUp: (e: ReactPointerEvent<T>) => releaseIfActive(e.pointerId),
+    onPointerCancel: (e: ReactPointerEvent<T>) => releaseIfActive(e.pointerId),
+    onLostPointerCapture: (e: ReactPointerEvent<T>) => releaseIfActive(e.pointerId),
+  };
+}
 
 export interface VirtualJoystickProps {
   readonly controller: TouchController;
@@ -12,21 +98,6 @@ export function VirtualJoystick({ controller, disabled = false }: VirtualJoystic
     y: 0,
   });
   const padRef = useRef<HTMLDivElement | null>(null);
-  const activePointerRef = useRef<number | null>(null);
-
-  const releaseStick = () => {
-    activePointerRef.current = null;
-    setKnobOffset({ x: 0, y: 0 });
-    controller.setStick(0, 0);
-  };
-
-  useEffect(() => {
-    if (disabled) {
-      activePointerRef.current = null;
-      setKnobOffset({ x: 0, y: 0 });
-      controller.setStick(0, 0);
-    }
-  }, [controller, disabled]);
 
   const updateFromPoint = (clientX: number, clientY: number) => {
     const el = padRef.current;
@@ -34,10 +105,8 @@ export function VirtualJoystick({ controller, disabled = false }: VirtualJoystic
     const rect = el.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    const dx = clientX - cx;
-    const dy = clientY - cy;
 
-    const dir = quantizeStickVector(dx, dy);
+    const dir = quantizeStickVector(clientX - cx, clientY - cy);
     controller.setStick(dir.moveX, dir.moveY);
 
     if (dir.moveX === 0 && dir.moveY === 0) {
@@ -53,6 +122,16 @@ export function VirtualJoystick({ controller, disabled = false }: VirtualJoystic
     });
   };
 
+  const pointerHandlers = useCapturedPointer<HTMLDivElement>({
+    disabled,
+    onDown: (e) => updateFromPoint(e.clientX, e.clientY),
+    onMove: (e) => updateFromPoint(e.clientX, e.clientY),
+    onRelease: () => {
+      setKnobOffset({ x: 0, y: 0 });
+      controller.setStick(0, 0);
+    },
+  });
+
   return (
     <div className="touch-slot touch-slot--stick">
       <div
@@ -60,38 +139,7 @@ export function VirtualJoystick({ controller, disabled = false }: VirtualJoystic
         className="stick-gate"
         role="application"
         aria-label="8-way movement joystick"
-        onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={(e) => {
-          if (disabled) return;
-          e.preventDefault();
-          activePointerRef.current = e.pointerId;
-          if (typeof e.currentTarget.setPointerCapture === 'function') {
-            try {
-              e.currentTarget.setPointerCapture(e.pointerId);
-            } catch {
-              // Ignore synthetic pointer events without active OS pointer
-            }
-          }
-          updateFromPoint(e.clientX, e.clientY);
-        }}
-        onPointerMove={(e) => {
-          if (activePointerRef.current !== e.pointerId) return;
-          e.preventDefault();
-          updateFromPoint(e.clientX, e.clientY);
-        }}
-        onPointerUp={(e) => {
-          if (activePointerRef.current !== e.pointerId) return;
-          releaseStick();
-        }}
-        onPointerCancel={(e) => {
-          if (activePointerRef.current !== e.pointerId) return;
-          releaseStick();
-        }}
-        onLostPointerCapture={() => {
-          if (activePointerRef.current !== null) {
-            releaseStick();
-          }
-        }}
+        {...pointerHandlers}
       >
         <div className="stick-well" aria-hidden="true">
           <span className="stick-tick stick-tick--n" />
@@ -115,21 +163,18 @@ export interface TouchPunchButtonProps {
 
 export function TouchPunchButton({ controller, disabled = false }: TouchPunchButtonProps) {
   const [pressed, setPressed] = useState(false);
-  const activePointerRef = useRef<number | null>(null);
 
-  const releasePunch = () => {
-    activePointerRef.current = null;
-    setPressed(false);
-    controller.setPunch(false);
-  };
-
-  useEffect(() => {
-    if (disabled) {
-      activePointerRef.current = null;
+  const pointerHandlers = useCapturedPointer<HTMLButtonElement>({
+    disabled,
+    onDown: () => {
+      setPressed(true);
+      controller.setPunch(true);
+    },
+    onRelease: () => {
       setPressed(false);
       controller.setPunch(false);
-    }
-  }, [controller, disabled]);
+    },
+  });
 
   return (
     <div className="touch-slot touch-slot--punch">
@@ -138,34 +183,7 @@ export function TouchPunchButton({ controller, disabled = false }: TouchPunchBut
         className={`punch-btn${pressed ? ' punch-btn--pressed' : ''}`}
         aria-label="Punch"
         disabled={disabled}
-        onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={(e) => {
-          if (disabled) return;
-          e.preventDefault();
-          activePointerRef.current = e.pointerId;
-          if (typeof e.currentTarget.setPointerCapture === 'function') {
-            try {
-              e.currentTarget.setPointerCapture(e.pointerId);
-            } catch {
-              // Ignore synthetic pointer events without active OS pointer
-            }
-          }
-          setPressed(true);
-          controller.setPunch(true);
-        }}
-        onPointerUp={(e) => {
-          if (activePointerRef.current !== e.pointerId) return;
-          releasePunch();
-        }}
-        onPointerCancel={(e) => {
-          if (activePointerRef.current !== e.pointerId) return;
-          releasePunch();
-        }}
-        onLostPointerCapture={() => {
-          if (activePointerRef.current !== null) {
-            releasePunch();
-          }
-        }}
+        {...pointerHandlers}
       >
         <span className="punch-cap">PUNCH</span>
       </button>
