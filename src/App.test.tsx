@@ -318,7 +318,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
 
   it('does not orphan the owned SoundEngine under React StrictMode when unlocking and skipping Screen 1', () => {
     const createdContexts: Array<{ close: ReturnType<typeof vi.fn>; oscCount: number }> = [];
-    const FakeAudioContextCtor = vi.fn().mockImplementation(() => {
+    const FakeAudioContextCtor = vi.fn().mockImplementation(function FakeAudioContext() {
       const record = { close: vi.fn().mockResolvedValue(undefined), oscCount: 0 };
       createdContexts.push(record);
       return {
