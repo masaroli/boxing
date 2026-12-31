@@ -13,11 +13,15 @@ import {
   DEFAULT_ONLINE_RIGHT_SKIN_ID,
   parseClientMessage,
   pickContrastingSkinId,
+  RECONNECT_GRACE_SECONDS,
   resolveDisplayNickname,
   sanitizeNickname,
   SELECT_COUNTDOWN_SECONDS,
   serializeMessage,
   type MatchResult,
+  type OnlineMatchOutcome,
+  type PostMatchVote,
+  type PostMatchVotesSnapshot,
   type ProcessedInputSeqs,
   type RoomErrorCode,
   type RoomPhase,
@@ -32,14 +36,23 @@ export type { RoomSocket } from './roomSocket';
 export const SNAPSHOT_INTERVAL_TICKS = 2; // 60 Hz sim -> 30 Hz snapshot broadcast
 export const ROOM_NOT_FOUND_CLOSE_CODE = 4004;
 export const ROOM_FULL_CLOSE_CODE = 4009;
+const NORMAL_CLOSE_CODE = 1000;
 
 export interface BoxingRoomCoreOptions {
   readonly startLoop: (onTick: () => void) => void;
   readonly stopLoop: () => void;
   readonly startSelectTimer: (onSecond: () => void) => void;
   readonly stopSelectTimer: () => void;
+  readonly startReconnectTimer: (onSecond: () => void) => void;
+  readonly stopReconnectTimer: () => void;
+  readonly generateToken?: () => string;
   readonly onMatchResult?: (result: MatchResult) => void;
   readonly seed?: number;
+}
+
+export interface ConnectOptions {
+  readonly preferredSeat?: FighterSide;
+  readonly sessionToken?: string;
 }
 
 interface SeatSlot {
@@ -54,6 +67,13 @@ interface SeatSlot {
   lastProcessedSeq: number;
 }
 
+function defaultGenerateToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export class BoxingRoomCore {
   private readonly options: BoxingRoomCoreOptions;
   private created = false;
@@ -62,11 +82,18 @@ export class BoxingRoomCore {
   private leftSkinId: string = DEFAULT_ONLINE_LEFT_SKIN_ID;
   private rightSkinId: string = DEFAULT_ONLINE_RIGHT_SKIN_ID;
   private seatNicknames: Record<FighterSide, string> = { left: '', right: '' };
+  private seatTokens: Record<FighterSide, string | null> = { left: null, right: null };
+  private seatLastProcessedSeq: Record<FighterSide, number> = { left: 0, right: 0 };
   private seats: Record<FighterSide, SeatSlot | null> = { left: null, right: null };
   private selectSecondsRemaining: number | null = null;
   private selectTimerActive = false;
+  private reconnectingSeat: FighterSide | null = null;
+  private reconnectSecondsRemaining: number | null = null;
+  private reconnectTimerActive = false;
+  private postMatchVotes: Record<FighterSide, PostMatchVote | null> = { left: null, right: null };
   private opponentLeft = false;
   private matchState: MatchState | null = null;
+  private matchRoundCount = 0;
   private tickCount = 0;
   private pendingEvents: MatchEvent[] = [];
   private loopActive = false;
@@ -85,16 +112,22 @@ export class BoxingRoomCore {
     this.leftSkinId = DEFAULT_ONLINE_LEFT_SKIN_ID;
     this.rightSkinId = DEFAULT_ONLINE_RIGHT_SKIN_ID;
     this.seatNicknames = { left: '', right: '' };
+    this.seatTokens = { left: null, right: null };
+    this.seatLastProcessedSeq = { left: 0, right: 0 };
     this.seats = { left: null, right: null };
     this.selectSecondsRemaining = null;
+    this.reconnectingSeat = null;
+    this.reconnectSecondsRemaining = null;
+    this.postMatchVotes = { left: null, right: null };
     this.opponentLeft = false;
     this.matchState = null;
+    this.matchRoundCount = 0;
     this.tickCount = 0;
     this.pendingEvents = [];
     return true;
   }
 
-  connect(socket: RoomSocket, preferredSeat?: FighterSide): FighterSide | null {
+  connect(socket: RoomSocket, options?: ConnectOptions): FighterSide | null {
     if (!this.created) {
       this.sendErrorAndClose(
         socket,
@@ -105,7 +138,15 @@ export class BoxingRoomCore {
       return null;
     }
 
-    const seat = this.claimAvailableSeat(socket, preferredSeat);
+    // Attempt mid-bout session-token reconnect first
+    if (options?.sessionToken) {
+      const reattachedSeat = this.tryReattachSeat(socket, options.sessionToken);
+      if (reattachedSeat) {
+        return reattachedSeat;
+      }
+    }
+
+    const seat = this.claimAvailableSeat(socket, options?.preferredSeat);
     if (!seat) {
       this.sendErrorAndClose(
         socket,
@@ -116,11 +157,15 @@ export class BoxingRoomCore {
       return null;
     }
 
+    const token = (this.options.generateToken ?? defaultGenerateToken)();
+    this.seatTokens[seat] = token;
+
     this.safeSend(socket, {
       type: 'welcome',
       roomCode: this.roomCode,
       seat,
       phase: this.phase,
+      sessionToken: token,
       leftSkinId: this.leftSkinId,
       rightSkinId: this.rightSkinId,
     });
@@ -200,6 +245,46 @@ export class BoxingRoomCore {
         break;
       }
 
+      case 'forfeit': {
+        if (this.phase !== 'playing' || !this.matchState) return;
+        const winner = otherSide(seat);
+        this.finishMatch({ reason: 'forfeit', winner }, false);
+        break;
+      }
+
+      case 'post_match_action': {
+        if (this.phase !== 'ended' || this.opponentLeft) return;
+        if (parsed.action === 'leave') {
+          this.opponentLeft = true;
+          this.postMatchVotes = { left: null, right: null };
+          this.seats[seat] = null;
+          if (this.seats.left === null && this.seats.right === null) {
+            this.resetEmptyRoom();
+          } else {
+            this.broadcastRoomState();
+          }
+          this.safeClose(socket, NORMAL_CLOSE_CODE, 'player_left');
+          return;
+        }
+
+        this.postMatchVotes[seat] = parsed.action;
+        const leftVote = this.postMatchVotes.left;
+        const rightVote = this.postMatchVotes.right;
+
+        if (leftVote !== null && rightVote !== null) {
+          this.postMatchVotes = { left: null, right: null };
+          if (leftVote === 'rematch' && rightVote === 'rematch') {
+            this.startMatch();
+          } else {
+            this.matchState = null;
+            this.startCharacterSelect();
+          }
+        } else {
+          this.broadcastRoomState();
+        }
+        break;
+      }
+
       case 'input': {
         if (parsed.seq <= slot.lastReceivedSeq) {
           return;
@@ -233,21 +318,96 @@ export class BoxingRoomCore {
       this.stopSelectCountdown();
       this.selectSecondsRemaining = null;
       this.opponentLeft = true;
+      this.broadcastRoomState();
+      return;
+    }
+
+    if (this.phase === 'playing' && this.matchState) {
+      this.stopSimulation();
+      this.reconnectingSeat = seat;
+      this.reconnectSecondsRemaining = RECONNECT_GRACE_SECONDS;
+      this.broadcastRoomState();
+      this.startReconnectGrace();
+      return;
+    }
+
+    if (this.phase === 'ended') {
+      this.opponentLeft = true;
+      this.postMatchVotes = { left: null, right: null };
+      this.broadcastRoomState();
+      return;
     }
 
     this.broadcastRoomState();
   }
 
+  private tryReattachSeat(socket: RoomSocket, sessionToken: string): FighterSide | null {
+    if (this.phase !== 'playing' || !this.matchState || this.reconnectingSeat === null) {
+      return null;
+    }
+    const targetSeat = this.reconnectingSeat;
+    if (this.seats[targetSeat] !== null || this.seatTokens[targetSeat] !== sessionToken) {
+      return null;
+    }
+
+    const restoredSlot = createSeatSlot(socket, targetSeat);
+    restoredSlot.nickname = this.seatNicknames[targetSeat];
+    restoredSlot.cursorSkinId = targetSeat === 'left' ? this.leftSkinId : this.rightSkinId;
+    restoredSlot.lockedSkinId = restoredSlot.cursorSkinId;
+    restoredSlot.lastReceivedSeq = 0;
+    restoredSlot.lastProcessedSeq = 0;
+    this.seatLastProcessedSeq[targetSeat] = 0;
+    this.seats[targetSeat] = restoredSlot;
+
+    this.stopReconnectGrace();
+    this.reconnectingSeat = null;
+    this.reconnectSecondsRemaining = null;
+
+    this.safeSend(socket, {
+      type: 'welcome',
+      roomCode: this.roomCode,
+      seat: targetSeat,
+      phase: this.phase,
+      sessionToken,
+      leftSkinId: this.leftSkinId,
+      rightSkinId: this.rightSkinId,
+    });
+
+    this.broadcastRoomState();
+
+    // Immediately sync authoritative match state to the reattached client
+    this.safeSend(socket, {
+      type: 'snapshot',
+      tick: this.tickCount,
+      state: this.matchState,
+      events: [],
+      lastProcessedSeq: this.getLastProcessedSeqs(),
+    });
+
+    if (this.seats.left !== null && this.seats.right !== null) {
+      this.startSimulation();
+    }
+
+    return targetSeat;
+  }
+
   private resetEmptyRoom(): void {
     this.stopSimulation();
     this.stopSelectCountdown();
+    this.stopReconnectGrace();
     this.created = false;
     this.roomCode = '';
     this.phase = 'waiting';
     this.seatNicknames = { left: '', right: '' };
+    this.seatTokens = { left: null, right: null };
+    this.seatLastProcessedSeq = { left: 0, right: 0 };
     this.selectSecondsRemaining = null;
+    this.reconnectingSeat = null;
+    this.reconnectSecondsRemaining = null;
+    this.postMatchVotes = { left: null, right: null };
     this.opponentLeft = false;
     this.matchState = null;
+    this.matchRoundCount = 0;
     this.tickCount = 0;
     this.pendingEvents = [];
   }
@@ -282,6 +442,7 @@ export class BoxingRoomCore {
   private startCharacterSelect(): void {
     this.phase = 'selecting';
     this.opponentLeft = false;
+    this.postMatchVotes = { left: null, right: null };
     this.selectSecondsRemaining = SELECT_COUNTDOWN_SECONDS;
 
     if (this.seats.left) {
@@ -307,6 +468,40 @@ export class BoxingRoomCore {
     if (!this.selectTimerActive) return;
     this.selectTimerActive = false;
     this.options.stopSelectTimer();
+  }
+
+  private startReconnectGrace(): void {
+    if (this.reconnectTimerActive) return;
+    this.reconnectTimerActive = true;
+    this.options.startReconnectTimer(() => this.tickReconnectGrace());
+  }
+
+  private stopReconnectGrace(): void {
+    if (!this.reconnectTimerActive) return;
+    this.reconnectTimerActive = false;
+    this.options.stopReconnectTimer();
+  }
+
+  private tickReconnectGrace(): void {
+    if (this.phase !== 'playing' || this.reconnectingSeat === null || !this.matchState) {
+      this.stopReconnectGrace();
+      return;
+    }
+
+    const next = Math.max(0, (this.reconnectSecondsRemaining ?? 1) - 1);
+    this.reconnectSecondsRemaining = next;
+
+    if (next > 0) {
+      this.broadcastRoomState();
+      return;
+    }
+
+    const droppedSeat = this.reconnectingSeat;
+    const winner = otherSide(droppedSeat);
+    this.stopReconnectGrace();
+    this.reconnectingSeat = null;
+    this.reconnectSecondsRemaining = null;
+    this.finishMatch({ reason: 'disconnect', winner }, true);
   }
 
   private tickSelectCountdown(): void {
@@ -361,11 +556,26 @@ export class BoxingRoomCore {
   }
 
   private startMatch(): void {
-    const seed = this.options.seed ?? deriveSeedFromRoomCode(this.roomCode);
+    const baseSeed = this.options.seed ?? deriveSeedFromRoomCode(this.roomCode);
+    const seed = (baseSeed + this.matchRoundCount) >>> 0 || 1;
+    this.matchRoundCount += 1;
     this.phase = 'playing';
+    this.reconnectingSeat = null;
+    this.reconnectSecondsRemaining = null;
+    this.postMatchVotes = { left: null, right: null };
+    this.opponentLeft = false;
     this.matchState = createMatch({ seed, readyLockTicks: READY_LOCK_TICKS });
     this.tickCount = 0;
     this.pendingEvents = [];
+
+    for (const side of ['left', 'right'] as const) {
+      const slot = this.seats[side];
+      if (slot) {
+        slot.input = IDLE_INPUT;
+        slot.pendingPunch = false;
+        slot.pendingPunchRelease = false;
+      }
+    }
 
     this.broadcastRoomState();
     this.broadcast({
@@ -377,6 +587,55 @@ export class BoxingRoomCore {
     });
 
     this.startSimulation();
+  }
+
+  private finishMatch(outcome: OnlineMatchOutcome, markOpponentLeft: boolean): void {
+    if (!this.matchState) return;
+    this.stopSimulation();
+    this.stopReconnectGrace();
+    this.reconnectingSeat = null;
+    this.reconnectSecondsRemaining = null;
+    this.phase = 'ended';
+    this.postMatchVotes = { left: null, right: null };
+    this.opponentLeft = markOpponentLeft;
+
+    const terminalState: MatchState =
+      this.matchState.status === 'finished'
+        ? this.matchState
+        : {
+            ...this.matchState,
+            status: 'finished',
+            outcome:
+              outcome.reason === 'ko' || outcome.reason === 'decision' || outcome.reason === 'draw'
+                ? outcome
+                : null,
+          };
+    this.matchState = terminalState;
+
+    const result: MatchResult = {
+      roomCode: this.roomCode,
+      leftSkinId: this.leftSkinId,
+      rightSkinId: this.rightSkinId,
+      leftNickname: resolveDisplayNickname(this.seatNicknames.left, 'left'),
+      rightNickname: resolveDisplayNickname(this.seatNicknames.right, 'right'),
+      leftScore: terminalState.left.score,
+      rightScore: terminalState.right.score,
+      outcome,
+      durationTicks: this.tickCount,
+    };
+
+    const flushedEvents = this.pendingEvents;
+    this.pendingEvents = [];
+    this.options.onMatchResult?.(result);
+
+    this.broadcastRoomState();
+    this.broadcast({
+      type: 'match_end',
+      result,
+      state: terminalState,
+      events: flushedEvents,
+      lastProcessedSeq: this.getLastProcessedSeqs(),
+    });
   }
 
   private startSimulation(): void {
@@ -392,13 +651,18 @@ export class BoxingRoomCore {
   }
 
   private stepTick(): void {
-    if (this.phase !== 'playing' || !this.matchState) {
+    if (this.phase !== 'playing' || !this.matchState || this.reconnectingSeat !== null) {
       this.stopSimulation();
       return;
     }
 
-    const leftInput = this.consumeSeatInput(this.seats.left, this.matchState.readyTicksRemaining > 0);
+    const leftInput = this.consumeSeatInput(
+      'left',
+      this.seats.left,
+      this.matchState.readyTicksRemaining > 0,
+    );
     const rightInput = this.consumeSeatInput(
+      'right',
       this.seats.right,
       this.matchState.readyTicksRemaining > 0,
     );
@@ -412,29 +676,7 @@ export class BoxingRoomCore {
     }
 
     if (this.matchState.status === 'finished' && this.matchState.outcome !== null) {
-      this.stopSimulation();
-      this.phase = 'ended';
-      const result: MatchResult = {
-        roomCode: this.roomCode,
-        leftSkinId: this.leftSkinId,
-        rightSkinId: this.rightSkinId,
-        leftNickname: resolveDisplayNickname(this.seatNicknames.left, 'left'),
-        rightNickname: resolveDisplayNickname(this.seatNicknames.right, 'right'),
-        leftScore: this.matchState.left.score,
-        rightScore: this.matchState.right.score,
-        outcome: this.matchState.outcome,
-        durationTicks: this.tickCount,
-      };
-      const flushedEvents = this.pendingEvents;
-      this.pendingEvents = [];
-      this.options.onMatchResult?.(result);
-      this.broadcast({
-        type: 'match_end',
-        result,
-        state: this.matchState,
-        events: flushedEvents,
-        lastProcessedSeq: this.getLastProcessedSeqs(),
-      });
+      this.finishMatch(this.matchState.outcome, false);
       return;
     }
 
@@ -451,11 +693,16 @@ export class BoxingRoomCore {
     }
   }
 
-  private consumeSeatInput(slot: SeatSlot | null, inReadyLock: boolean): PlayerInput {
+  private consumeSeatInput(
+    side: FighterSide,
+    slot: SeatSlot | null,
+    inReadyLock: boolean,
+  ): PlayerInput {
     if (!slot) {
       return IDLE_INPUT;
     }
     slot.lastProcessedSeq = slot.lastReceivedSeq;
+    this.seatLastProcessedSeq[side] = slot.lastProcessedSeq;
     if (inReadyLock) {
       slot.pendingPunch = false;
       slot.pendingPunchRelease = false;
@@ -481,8 +728,8 @@ export class BoxingRoomCore {
 
   private getLastProcessedSeqs(): ProcessedInputSeqs {
     return {
-      left: this.seats.left?.lastProcessedSeq ?? 0,
-      right: this.seats.right?.lastProcessedSeq ?? 0,
+      left: this.seats.left?.lastProcessedSeq ?? this.seatLastProcessedSeq.left,
+      right: this.seats.right?.lastProcessedSeq ?? this.seatLastProcessedSeq.right,
     };
   }
 
@@ -493,8 +740,7 @@ export class BoxingRoomCore {
         return {
           connected: false,
           nickname: this.seatNicknames[side],
-          cursorSkinId:
-            side === 'left' ? this.leftSkinId : this.rightSkinId,
+          cursorSkinId: side === 'left' ? this.leftSkinId : this.rightSkinId,
           lockedSkinId: null,
         };
       }
@@ -512,6 +758,13 @@ export class BoxingRoomCore {
     };
   }
 
+  private getPostMatchVotesSnapshot(): PostMatchVotesSnapshot {
+    return {
+      left: this.postMatchVotes.left,
+      right: this.postMatchVotes.right,
+    };
+  }
+
   private broadcastRoomState(): void {
     const connectedSeats: FighterSide[] = [];
     if (this.seats.left) connectedSeats.push('left');
@@ -525,6 +778,9 @@ export class BoxingRoomCore {
       rightSkinId: this.rightSkinId,
       seats: this.buildSeatsSnapshot(),
       selectSecondsRemaining: this.selectSecondsRemaining,
+      reconnectingSeat: this.reconnectingSeat,
+      reconnectSecondsRemaining: this.reconnectSecondsRemaining,
+      postMatchVotes: this.getPostMatchVotesSnapshot(),
       opponentLeft: this.opponentLeft,
     });
   }
@@ -546,11 +802,7 @@ export class BoxingRoomCore {
     closeCode: number,
   ): void {
     this.safeSend(socket, { type: 'error', code, message });
-    try {
-      socket.close(closeCode, code);
-    } catch {
-      // Ignore already-closed sockets
-    }
+    this.safeClose(socket, closeCode, code);
   }
 
   private safeSend(socket: RoomSocket, message: ServerMessage): void {
@@ -562,6 +814,14 @@ export class BoxingRoomCore {
       socket.send(payload);
     } catch {
       // Socket close cleanup runs through disconnect()
+    }
+  }
+
+  private safeClose(socket: RoomSocket, code: number, reason: string): void {
+    try {
+      socket.close(code, reason);
+    } catch {
+      // Ignore already-closed sockets
     }
   }
 }

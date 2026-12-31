@@ -16,6 +16,8 @@ export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 4;
 export const MAX_NICKNAME_LENGTH = 12;
 export const SELECT_COUNTDOWN_SECONDS = 20;
+export const RECONNECT_GRACE_SECONDS = 5;
+const MAX_SESSION_TOKEN_LENGTH = 64;
 
 export const ROSTER_SKIN_IDS = ['01', '02', '03', '04', '05', '06'] as const;
 export type SkinId = (typeof ROSTER_SKIN_IDS)[number];
@@ -33,6 +35,19 @@ const CONTRASTING_SKIN_MAP: Readonly<Record<string, string>> = {
 
 export type RoomPhase = 'waiting' | 'selecting' | 'playing' | 'ended';
 export type RoomErrorCode = 'ROOM_NOT_FOUND' | 'ROOM_FULL' | 'INVALID_MESSAGE';
+export type PostMatchVote = 'rematch' | 'change-fighter';
+export type PostMatchAction = PostMatchVote | 'leave';
+export type PostMatchVotesSnapshot = Readonly<Record<FighterSide, PostMatchVote | null>>;
+
+export const EMPTY_POST_MATCH_VOTES: PostMatchVotesSnapshot = {
+  left: null,
+  right: null,
+};
+
+export type OnlineMatchOutcome =
+  | MatchOutcome
+  | { readonly reason: 'forfeit'; readonly winner: FighterSide }
+  | { readonly reason: 'disconnect'; readonly winner: FighterSide };
 
 export interface ProcessedInputSeqs {
   readonly left: number;
@@ -75,7 +90,7 @@ export interface MatchResult {
   readonly rightNickname: string;
   readonly leftScore: number;
   readonly rightScore: number;
-  readonly outcome: MatchOutcome;
+  readonly outcome: OnlineMatchOutcome;
   readonly durationTicks: number;
 }
 
@@ -100,6 +115,13 @@ export type ClientMessage =
   | {
       readonly type: 'ping';
       readonly sentAt: number;
+    }
+  | {
+      readonly type: 'forfeit';
+    }
+  | {
+      readonly type: 'post_match_action';
+      readonly action: PostMatchAction;
     };
 
 export type QueueClientMessage = {
@@ -130,6 +152,7 @@ export type ServerMessage =
       readonly roomCode: string;
       readonly seat: FighterSide;
       readonly phase: RoomPhase;
+      readonly sessionToken: string;
       readonly leftSkinId: string;
       readonly rightSkinId: string;
     }
@@ -142,6 +165,9 @@ export type ServerMessage =
       readonly rightSkinId: string;
       readonly seats: RoomSeatsSnapshot;
       readonly selectSecondsRemaining: number | null;
+      readonly reconnectingSeat: FighterSide | null;
+      readonly reconnectSecondsRemaining: number | null;
+      readonly postMatchVotes: PostMatchVotesSnapshot;
       readonly opponentLeft: boolean;
     }
   | {
@@ -275,6 +301,15 @@ export function parsePreferredSeat(value: string | null): FighterSide | undefine
   return isFighterSide(value) ? value : undefined;
 }
 
+export function parseSessionToken(value: string | null): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_SESSION_TOKEN_LENGTH) {
+    return undefined;
+  }
+  return trimmed;
+}
+
 function isRoomPhase(value: unknown): value is RoomPhase {
   return value === 'waiting' || value === 'selecting' || value === 'playing' || value === 'ended';
 }
@@ -301,6 +336,31 @@ function isMatchOutcomeLike(value: unknown): value is MatchOutcome {
   if (!isRecord(value)) return false;
   if (value.reason === 'draw') return true;
   return (value.reason === 'ko' || value.reason === 'decision') && isFighterSide(value.winner);
+}
+
+function isOnlineMatchOutcomeLike(value: unknown): value is OnlineMatchOutcome {
+  if (isMatchOutcomeLike(value)) return true;
+  return (
+    isRecord(value) &&
+    (value.reason === 'forfeit' || value.reason === 'disconnect') &&
+    isFighterSide(value.winner)
+  );
+}
+
+function isPostMatchVote(value: unknown): value is PostMatchVote {
+  return value === 'rematch' || value === 'change-fighter';
+}
+
+function isPostMatchAction(value: unknown): value is PostMatchAction {
+  return isPostMatchVote(value) || value === 'leave';
+}
+
+function isPostMatchVotesSnapshotLike(value: unknown): value is PostMatchVotesSnapshot {
+  return (
+    isRecord(value) &&
+    (value.left === null || isPostMatchVote(value.left)) &&
+    (value.right === null || isPostMatchVote(value.right))
+  );
 }
 
 function isMatchStateLike(value: unknown): value is MatchState {
@@ -341,7 +401,7 @@ function isMatchResultLike(value: unknown): value is MatchResult {
     typeof value.leftScore === 'number' &&
     typeof value.rightScore === 'number' &&
     isNonNegativeInt(value.durationTicks) &&
-    isMatchOutcomeLike(value.outcome)
+    isOnlineMatchOutcomeLike(value.outcome)
   );
 }
 
@@ -402,6 +462,15 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       }
       return null;
 
+    case 'forfeit':
+      return { type: 'forfeit' };
+
+    case 'post_match_action':
+      if (isPostMatchAction(parsed.action)) {
+        return { type: 'post_match_action', action: parsed.action };
+      }
+      return null;
+
     default:
       return null;
   }
@@ -419,6 +488,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         typeof parsed.roomCode === 'string' &&
         isFighterSide(parsed.seat) &&
         isRoomPhase(parsed.phase) &&
+        typeof parsed.sessionToken === 'string' &&
+        parsed.sessionToken.length > 0 &&
         typeof parsed.leftSkinId === 'string' &&
         typeof parsed.rightSkinId === 'string'
       ) {
@@ -427,6 +498,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           roomCode: parsed.roomCode,
           seat: parsed.seat,
           phase: parsed.phase,
+          sessionToken: parsed.sessionToken,
           leftSkinId: parsed.leftSkinId,
           rightSkinId: parsed.rightSkinId,
         };
@@ -443,6 +515,10 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         typeof parsed.rightSkinId === 'string' &&
         isRoomSeatsSnapshotLike(parsed.seats) &&
         (parsed.selectSecondsRemaining === null || isNonNegativeInt(parsed.selectSecondsRemaining)) &&
+        (parsed.reconnectingSeat === null || isFighterSide(parsed.reconnectingSeat)) &&
+        (parsed.reconnectSecondsRemaining === null ||
+          isNonNegativeInt(parsed.reconnectSecondsRemaining)) &&
+        isPostMatchVotesSnapshotLike(parsed.postMatchVotes) &&
         typeof parsed.opponentLeft === 'boolean'
       ) {
         return {
@@ -454,6 +530,9 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           rightSkinId: parsed.rightSkinId,
           seats: parsed.seats,
           selectSecondsRemaining: parsed.selectSecondsRemaining,
+          reconnectingSeat: parsed.reconnectingSeat,
+          reconnectSecondsRemaining: parsed.reconnectSecondsRemaining,
+          postMatchVotes: parsed.postMatchVotes,
           opponentLeft: parsed.opponentLeft,
         };
       }

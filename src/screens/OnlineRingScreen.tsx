@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react';
 import type { SfxId } from '../audio/soundEngine';
 import { TouchPunchButton, VirtualJoystick } from '../components/MobileControls';
 import { SoundIconCanvas } from '../components/PixelCanvases';
-import type { MatchEvent } from '../engine/matchEngine';
+import type { FighterSide, MatchEvent } from '../engine/matchEngine';
 import { createTouchController } from '../input/touchInput';
 import { formatClock, formatOutcome } from '../matchHud';
 import type { OnlineClient } from '../online/onlineClient';
-import { resolveDisplayNickname } from '../online/protocol';
+import {
+  resolveDisplayNickname,
+  type OnlineMatchOutcome,
+} from '../online/protocol';
 import { RING_VIEW_SIZE } from '../renderer/pixelRenderer';
 import { useOnlineMatchSession } from '../useOnlineMatchSession';
 import { OnlineCharacterSelectScreen } from './OnlineCharacterSelectScreen';
@@ -27,6 +30,20 @@ export interface OnlineRingScreenProps {
   readonly onMainScreen: () => void;
 }
 
+function formatOnlineOutcome(outcome: OnlineMatchOutcome, viewerSide: FighterSide): string {
+  if (outcome.reason === 'disconnect') {
+    return outcome.winner === viewerSide
+      ? 'OPPONENT DISCONNECTED — YOU WIN'
+      : 'YOU LOSE — DISCONNECTED';
+  }
+  if (outcome.reason === 'forfeit') {
+    return outcome.winner === viewerSide
+      ? 'OPPONENT FORFEITED — YOU WIN'
+      : 'YOU FORFEITED — YOU LOSE';
+  }
+  return formatOutcome(outcome, viewerSide);
+}
+
 export function OnlineRingScreen({
   onlineClient,
   initialJoinCode = null,
@@ -42,6 +59,7 @@ export function OnlineRingScreen({
   onMainScreen,
 }: OnlineRingScreenProps) {
   const [touchController] = useState(() => createTouchController());
+  const [forfeitMenuOpen, setForfeitMenuOpen] = useState(false);
 
   const { canvasRef, sessionState, hud } = useOnlineMatchSession({
     onlineClient,
@@ -51,6 +69,14 @@ export function OnlineRingScreen({
 
   const inSelect = sessionState.phase === 'selecting';
   const inRing = sessionState.phase === 'playing' || sessionState.phase === 'ended';
+
+  const resultOutcome = sessionState.matchResult?.outcome ?? null;
+  const terminalOutcome: OnlineMatchOutcome | null =
+    resultOutcome !== null
+      ? resultOutcome.reason === 'ko' && hud.outcome === null
+        ? null
+        : resultOutcome
+      : hud.outcome;
 
   // Keep onlineClient's active nickname synced with persisted player preferences
   useEffect(() => {
@@ -71,14 +97,46 @@ export function OnlineRingScreen({
     };
   }, [inRing, onInRingChange]);
 
+  // Close non-freezing forfeit overlay whenever bout leaves playing state
+  useEffect(() => {
+    if (sessionState.phase !== 'playing' || terminalOutcome !== null) {
+      setForfeitMenuOpen(false);
+    }
+  }, [sessionState.phase, terminalOutcome]);
+
+  // Esc / P toggles the non-freezing online match menu while bout runs live underneath
+  useEffect(() => {
+    if (!inRing || sessionState.phase !== 'playing' || terminalOutcome !== null) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      if (event.key === 'Escape' || event.code === 'KeyP') {
+        event.preventDefault();
+        onPlaySfx?.('menu-move');
+        setForfeitMenuOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inRing, sessionState.phase, terminalOutcome, onPlaySfx]);
+
   const handleBackToMain = () => {
-    onlineClient.disconnect();
+    if (sessionState.phase === 'ended' && !sessionState.opponentLeft) {
+      onlineClient.sendPostMatchAction('leave');
+    } else {
+      onlineClient.disconnect();
+    }
     onMainScreen();
   };
 
   const handleBackToLobby = () => {
     onPlaySfx?.('menu-back');
-    onlineClient.disconnect();
+    if (sessionState.phase === 'ended' && !sessionState.opponentLeft) {
+      onlineClient.sendPostMatchAction('leave');
+    } else {
+      onlineClient.disconnect();
+    }
   };
 
   if (inSelect) {
@@ -127,8 +185,11 @@ export function OnlineRingScreen({
   }
 
   const viewerSeat = sessionState.seat ?? 'left';
+  const rivalSeat: FighterSide = viewerSeat === 'left' ? 'right' : 'left';
   const leftHudName = resolveDisplayNickname(sessionState.seats.left.nickname, 'left');
   const rightHudName = resolveDisplayNickname(sessionState.seats.right.nickname, 'right');
+  const myPostMatchVote = sessionState.postMatchVotes[viewerSeat];
+  const rivalPostMatchVote = sessionState.postMatchVotes[rivalSeat];
   const pingTier =
     sessionState.pingMs === null
       ? ''
@@ -137,6 +198,17 @@ export function OnlineRingScreen({
         : sessionState.pingMs <= 150
           ? ' hud-ping--warn'
           : ' hud-ping--high';
+
+  const isOpponentReconnecting =
+    !sessionState.isLocalReconnecting &&
+    sessionState.phase === 'playing' &&
+    sessionState.reconnectingSeat !== null &&
+    sessionState.reconnectingSeat !== viewerSeat;
+
+  const isDisconnectedHard =
+    !terminalOutcome &&
+    !sessionState.isLocalReconnecting &&
+    (sessionState.connectionStatus === 'closed' || sessionState.connectionStatus === 'error');
 
   return (
     <section className={`ring-screen${touchEnabled ? ' ring-screen--touch' : ''}`}>
@@ -162,6 +234,20 @@ export function OnlineRingScreen({
             {formatClock(hud.displaySeconds)}
           </div>
           <div className="hud-mini-actions">
+            <button
+              type="button"
+              className="hud-icon-btn"
+              disabled={terminalOutcome !== null}
+              aria-label={forfeitMenuOpen ? 'Close match menu' : 'Open match menu'}
+              title={forfeitMenuOpen ? 'Resume (Esc / P)' : 'Menu (Esc / P)'}
+              onClick={(event) => {
+                event.currentTarget.blur();
+                onPlaySfx?.('menu-move');
+                setForfeitMenuOpen((prev) => !prev);
+              }}
+            >
+              {forfeitMenuOpen ? '▶' : 'II'}
+            </button>
             {sessionState.pingMs !== null && (
               <span
                 className={`hud-ping${pingTier}`}
@@ -219,31 +305,134 @@ export function OnlineRingScreen({
           </div>
         )}
 
-        {hud.ready && (
+        {hud.ready && !forfeitMenuOpen && !isOpponentReconnecting && !sessionState.isLocalReconnecting && (
           <div className="ring-banner" role="status" aria-live="assertive">
             <strong>READY — FIGHT!</strong>
           </div>
         )}
 
-        {hud.outcome ? (
-          <div className="ring-overlay" role="status">
-            <strong>{formatOutcome(hud.outcome, viewerSeat)}</strong>
+        {isOpponentReconnecting && (
+          <div className="ring-overlay ring-overlay--reconnect" role="status" data-testid="reconnect-banner">
+            <strong>OPPONENT RECONNECTING...</strong>
             <p className="overlay-score">
-              {hud.leftScore} – {hud.rightScore}
+              {sessionState.reconnectSecondsRemaining ?? 5}s
             </p>
+          </div>
+        )}
+
+        {sessionState.isLocalReconnecting && (
+          <div className="ring-overlay ring-overlay--reconnect" role="status">
+            <strong>RECONNECTING...</strong>
+            <p className="overlay-score">Restoring match connection</p>
             <div className="overlay-actions">
-              <button
-                type="button"
-                className="overlay-btn overlay-btn--primary"
-                onClick={handleBackToMain}
-              >
+              <button type="button" className="overlay-btn" onClick={handleBackToMain}>
                 MAIN SCREEN
               </button>
             </div>
           </div>
+        )}
+
+        {forfeitMenuOpen && terminalOutcome === null && !isDisconnectedHard && (
+          <div className="ring-overlay ring-overlay--live-menu" role="dialog" aria-label="Online match menu">
+            <strong>MATCH MENU</strong>
+            <p className="overlay-status">BOUT CONTINUES LIVE</p>
+            <div className="overlay-actions">
+              <button
+                type="button"
+                className="overlay-btn overlay-btn--primary"
+                onClick={() => {
+                  onPlaySfx?.('menu-confirm');
+                  setForfeitMenuOpen(false);
+                }}
+              >
+                RESUME
+              </button>
+              <button
+                type="button"
+                className="overlay-btn overlay-btn--danger"
+                onClick={() => {
+                  onPlaySfx?.('menu-back');
+                  setForfeitMenuOpen(false);
+                  onlineClient.forfeit();
+                }}
+              >
+                FORFEIT MATCH
+              </button>
+            </div>
+          </div>
+        )}
+
+        {terminalOutcome ? (
+          <div className="ring-overlay" role="status">
+            <strong>{formatOnlineOutcome(terminalOutcome, viewerSeat)}</strong>
+            <p className="overlay-score">
+              {hud.leftScore} – {hud.rightScore}
+            </p>
+
+            {sessionState.opponentLeft ? (
+              <>
+                <p className="overlay-status">OPPONENT LEFT</p>
+                <div className="overlay-actions">
+                  <button
+                    type="button"
+                    className="overlay-btn overlay-btn--primary"
+                    onClick={handleBackToLobby}
+                  >
+                    ONLINE LOBBY
+                  </button>
+                  <button type="button" className="overlay-btn" onClick={handleBackToMain}>
+                    MAIN SCREEN
+                  </button>
+                </div>
+              </>
+            ) : myPostMatchVote !== null ? (
+              <>
+                <p className="overlay-status">WAITING FOR RIVAL...</p>
+                <div className="overlay-actions">
+                  <button type="button" className="overlay-btn" onClick={handleBackToMain}>
+                    MAIN SCREEN
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {rivalPostMatchVote !== null && (
+                  <p className="overlay-status">
+                    {rivalPostMatchVote === 'rematch'
+                      ? 'RIVAL WANTS REMATCH'
+                      : 'RIVAL WANTS TO CHANGE FIGHTER'}
+                  </p>
+                )}
+                <div className="overlay-actions">
+                  <button
+                    type="button"
+                    className="overlay-btn overlay-btn--primary"
+                    onClick={() => {
+                      onPlaySfx?.('menu-confirm');
+                      onlineClient.sendPostMatchAction('rematch');
+                    }}
+                  >
+                    REMATCH
+                  </button>
+                  <button
+                    type="button"
+                    className="overlay-btn"
+                    onClick={() => {
+                      onPlaySfx?.('menu-confirm');
+                      onlineClient.sendPostMatchAction('change-fighter');
+                    }}
+                  >
+                    CHANGE FIGHTER
+                  </button>
+                  <button type="button" className="overlay-btn" onClick={handleBackToMain}>
+                    MAIN SCREEN
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         ) : (
-          (sessionState.connectionStatus === 'closed' ||
-            sessionState.connectionStatus === 'error') && (
+          isDisconnectedHard && (
             <div className="ring-overlay" role="alert">
               <strong>DISCONNECTED</strong>
               <p className="overlay-score">
@@ -265,13 +454,19 @@ export function OnlineRingScreen({
 
       {touchEnabled ? (
         <>
-          <VirtualJoystick controller={touchController} disabled={hud.outcome !== null} />
-          <TouchPunchButton controller={touchController} disabled={hud.outcome !== null} />
+          <VirtualJoystick
+            controller={touchController}
+            disabled={terminalOutcome !== null || isOpponentReconnecting}
+          />
+          <TouchPunchButton
+            controller={touchController}
+            disabled={terminalOutcome !== null || isOpponentReconnecting}
+          />
         </>
       ) : (
         <footer className="ring-footer">
           <p className="ring-controls-hint">
-            ROOM {sessionState.roomCode} · WASD / ARROWS: MOVE · SPACE / J / ENTER: PUNCH
+            ROOM {sessionState.roomCode} · WASD / ARROWS: MOVE · SPACE / J / ENTER: PUNCH · P / ESC: MENU
           </p>
         </footer>
       )}

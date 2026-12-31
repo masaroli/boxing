@@ -1138,3 +1138,26 @@ button {
 .hud-ping--high {
   color: #fca5a5;
 }
+
+/* Ticket 06: Non-freezing online forfeit menu, reconnect grace banner, and post-match handshake */
+.ring-overlay--live-menu {
+  background: rgba(5, 8, 17, 0.72);
+}
+
+.ring-overlay--reconnect {
+  background: rgba(5, 8, 17, 0.8);
+}
+
+.overlay-status {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #7dd3fc;
+}
+
+.overlay-btn--danger {
+  background: #b91c1c;
+  color: #ffffff;
+  border-color: #fca5a5;
+}

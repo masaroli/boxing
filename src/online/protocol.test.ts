@@ -12,7 +12,9 @@ import {
   parseQueueClientMessage,
   parseQueueServerMessage,
   parseServerMessage,
+  parseSessionToken,
   pickContrastingSkinId,
+  RECONNECT_GRACE_SECONDS,
   resolveDisplayNickname,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
@@ -91,11 +93,19 @@ describe('online protocol', () => {
         { type: 'select_cursor', skinId: '03' },
         { type: 'select_lock', skinId: '06' },
         { type: 'ping', sentAt: 123456 },
+        { type: 'forfeit' },
+        { type: 'post_match_action', action: 'rematch' },
+        { type: 'post_match_action', action: 'change-fighter' },
+        { type: 'post_match_action', action: 'leave' },
       ];
       for (const msg of messages) {
         expect(parseClientMessage(serializeMessage(msg))).toEqual(msg);
       }
       expect(SELECT_COUNTDOWN_SECONDS).toBe(20);
+      expect(RECONNECT_GRACE_SECONDS).toBe(5);
+      expect(parseSessionToken('tok-abc_123')).toBe('tok-abc_123');
+      expect(parseSessionToken('')).toBeUndefined();
+      expect(parseSessionToken('   ')).toBeUndefined();
       expect(ROSTER_SKIN_IDS).toEqual(ROSTER.map((skin) => skin.id));
       for (const id of ROSTER_SKIN_IDS) {
         expect(isValidSkinId(id)).toBe(true);
@@ -113,6 +123,7 @@ describe('online protocol', () => {
       expect(parseClientMessage(JSON.stringify({ type: 'set_nickname', nickname: 123 }))).toBeNull();
       expect(parseClientMessage(JSON.stringify({ type: 'ping', sentAt: -5 }))).toBeNull();
       expect(parseClientMessage(JSON.stringify({ type: 'ping', sentAt: 'now' }))).toBeNull();
+      expect(parseClientMessage(JSON.stringify({ type: 'post_match_action', action: 'bogus' }))).toBeNull();
       expect(
         parseClientMessage(
           JSON.stringify({ type: 'input', seq: -1, input: { moveX: 0, moveY: 0, punch: false } }),
@@ -152,6 +163,7 @@ describe('online protocol', () => {
           roomCode: 'ABCD',
           seat: 'left',
           phase: 'waiting',
+          sessionToken: 'seat-tok-1',
           leftSkinId: '01',
           rightSkinId: '02',
         },
@@ -167,6 +179,9 @@ describe('online protocol', () => {
             right: { connected: true, nickname: '', cursorSkinId: '05', lockedSkinId: null },
           },
           selectSecondsRemaining: 17,
+          reconnectingSeat: null,
+          reconnectSecondsRemaining: null,
+          postMatchVotes: { left: 'rematch', right: null },
           opponentLeft: false,
         },
         {
@@ -181,6 +196,13 @@ describe('online protocol', () => {
           result,
           state,
           events: [{ type: 'match-ended', outcome: { winner: 'left', reason: 'ko' }, tick: 1400 }],
+          lastProcessedSeq: { left: 99, right: 88 },
+        },
+        {
+          type: 'match_end',
+          result: { ...result, outcome: { winner: 'right', reason: 'disconnect' } },
+          state,
+          events: [],
           lastProcessedSeq: { left: 99, right: 88 },
         },
         {

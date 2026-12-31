@@ -5,6 +5,7 @@ import {
 } from '../src/engine/matchEngine';
 import {
   parseServerMessage,
+  RECONNECT_GRACE_SECONDS,
   SELECT_COUNTDOWN_SECONDS,
   serializeMessage,
   type MatchResult,
@@ -42,6 +43,10 @@ function createRoomWithClock(onMatchResult?: (result: MatchResult) => void) {
   let selectTimerRunning = false;
   let selectTimerCallback: (() => void) | null = null;
 
+  let reconnectTimerRunning = false;
+  let reconnectTimerCallback: (() => void) | null = null;
+  let tokenSeq = 0;
+
   const room = new BoxingRoomCore({
     startLoop(onTick) {
       loopRunning = true;
@@ -61,6 +66,18 @@ function createRoomWithClock(onMatchResult?: (result: MatchResult) => void) {
       selectTimerRunning = false;
       selectTimerCallback = null;
     },
+    startReconnectTimer(onSecond) {
+      reconnectTimerRunning = true;
+      reconnectTimerCallback = onSecond;
+    },
+    stopReconnectTimer() {
+      reconnectTimerRunning = false;
+      reconnectTimerCallback = null;
+    },
+    generateToken() {
+      tokenSeq += 1;
+      return `tok-${tokenSeq}`;
+    },
     onMatchResult,
     seed: 7,
   });
@@ -69,6 +86,7 @@ function createRoomWithClock(onMatchResult?: (result: MatchResult) => void) {
     room,
     isLoopRunning: () => loopRunning,
     isSelectTimerRunning: () => selectTimerRunning,
+    isReconnectTimerRunning: () => reconnectTimerRunning,
     getStartCount: () => startCount,
     getStopCount: () => stopCount,
     advanceTicks(count: number) {
@@ -81,6 +99,12 @@ function createRoomWithClock(onMatchResult?: (result: MatchResult) => void) {
       for (let i = 0; i < seconds; i++) {
         if (!selectTimerCallback) break;
         selectTimerCallback();
+      }
+    },
+    advanceReconnectSeconds(seconds: number) {
+      for (let i = 0; i < seconds; i++) {
+        if (!reconnectTimerCallback) break;
+        reconnectTimerCallback();
       }
     },
   };
@@ -241,9 +265,9 @@ describe('BoxingRoomCore', () => {
     });
   });
 
-  it('preserves player nicknames in room_state and MatchResult even if a rival disconnects mid-bout', () => {
+  it('preserves player nicknames in room_state and MatchResult when a rival disconnects mid-bout and times out', () => {
     const onMatchResult = vi.fn();
-    const { room, advanceTicks } = createRoomWithClock(onMatchResult);
+    const { room, advanceReconnectSeconds } = createRoomWithClock(onMatchResult);
     room.init('KEEP');
     const p1 = new FakeSocket();
     const p2 = new FakeSocket();
@@ -253,15 +277,16 @@ describe('BoxingRoomCore', () => {
     room.handleMessage(p2, serializeMessage({ type: 'set_nickname', nickname: 'TYSON' }));
     lockBothFighters(room, p1, p2, '01', '05');
 
-    // Rival disconnects mid-match -> HUD seat snapshot and terminal MatchResult retain TYSON
+    // Rival disconnects mid-match -> HUD seat snapshot and disconnect-win MatchResult retain TYSON
     room.disconnect(p2);
     expect(latestRoomState(p1).seats.right.nickname).toBe('TYSON');
 
-    advanceTicks(READY_LOCK_TICKS + ROUND_DURATION_TICKS);
+    advanceReconnectSeconds(RECONNECT_GRACE_SECONDS);
     expect(onMatchResult).toHaveBeenCalledTimes(1);
     expect(onMatchResult.mock.calls[0][0]).toMatchObject({
       leftNickname: 'MARTIN',
       rightNickname: 'TYSON',
+      outcome: { reason: 'disconnect', winner: 'left' },
     });
   });
 
@@ -388,11 +413,11 @@ describe('BoxingRoomCore', () => {
     const p2 = new FakeSocket();
     const p1 = new FakeSocket();
 
-    expect(room.connect(p2, 'right')).toBe('right');
+    expect(room.connect(p2, { preferredSeat: 'right' })).toBe('right');
     expect(p2.sent[0]).toMatchObject({ type: 'welcome', seat: 'right', phase: 'waiting' });
     expect(isSelectTimerRunning()).toBe(false);
 
-    expect(room.connect(p1, 'left')).toBe('left');
+    expect(room.connect(p1, { preferredSeat: 'left' })).toBe('left');
     expect(p1.sent[0]).toMatchObject({ type: 'welcome', seat: 'left' });
     expect(isSelectTimerRunning()).toBe(true);
   });
@@ -410,5 +435,136 @@ describe('BoxingRoomCore', () => {
 
     expect(p1.sent[p1.sent.length - 1]).toEqual({ type: 'pong', sentAt: 98765 });
     expect(p2.sent).toHaveLength(p2CountBefore);
+  });
+
+  it('ends the bout immediately in favor of the opponent on forfeit', () => {
+    const onMatchResult = vi.fn();
+    const { room, isLoopRunning } = createRoomWithClock(onMatchResult);
+    room.init('FORF');
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2);
+    lockBothFighters(room, p1, p2, '01', '05');
+    expect(isLoopRunning()).toBe(true);
+
+    room.handleMessage(p1, serializeMessage({ type: 'forfeit' }));
+
+    expect(isLoopRunning()).toBe(false);
+    expect(onMatchResult).toHaveBeenCalledTimes(1);
+    expect(onMatchResult.mock.calls[0][0]).toMatchObject({
+      roomCode: 'FORF',
+      outcome: { reason: 'forfeit', winner: 'right' },
+    });
+    expect(p2.sent.find((m) => m.type === 'match_end')).toMatchObject({
+      type: 'match_end',
+      result: { outcome: { reason: 'forfeit', winner: 'right' } },
+    });
+  });
+
+  it('pauses mid-bout for 5s reconnect grace, rejects invalid tokens, and resumes seamlessly on valid token reconnect', () => {
+    const onMatchResult = vi.fn();
+    const {
+      room,
+      isLoopRunning,
+      isReconnectTimerRunning,
+      advanceTicks,
+      advanceReconnectSeconds,
+    } = createRoomWithClock(onMatchResult);
+    room.init('GRCE');
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2);
+    const p2Welcome = p2.sent[0];
+    expect(p2Welcome.type).toBe('welcome');
+    const p2Token = p2Welcome.type === 'welcome' ? p2Welcome.sessionToken : '';
+    expect(p2Token).toBe('tok-2');
+
+    lockBothFighters(room, p1, p2, '01', '05');
+    advanceTicks(READY_LOCK_TICKS + 10);
+    expect(isLoopRunning()).toBe(true);
+
+    // P2 drops mid-bout -> sim pauses, reconnect grace starts at 5s
+    room.disconnect(p2);
+    expect(isLoopRunning()).toBe(false);
+    expect(isReconnectTimerRunning()).toBe(true);
+    expect(latestRoomState(p1)).toMatchObject({
+      phase: 'playing',
+      reconnectingSeat: 'right',
+      reconnectSecondsRemaining: 5,
+      opponentLeft: false,
+    });
+
+    // After 3s, an intruder with a wrong token is rejected with ROOM_FULL
+    advanceReconnectSeconds(3);
+    expect(latestRoomState(p1).reconnectSecondsRemaining).toBe(2);
+    const intruder = new FakeSocket();
+    expect(room.connect(intruder, { sessionToken: 'wrong-token' })).toBeNull();
+    expect(intruder.sent).toEqual([expect.objectContaining({ type: 'error', code: 'ROOM_FULL' })]);
+
+    // P2 reconnects with valid token within grace window -> resumes seamlessly!
+    const p2Reconnected = new FakeSocket();
+    expect(room.connect(p2Reconnected, { sessionToken: p2Token })).toBe('right');
+    expect(isReconnectTimerRunning()).toBe(false);
+    expect(isLoopRunning()).toBe(true);
+    expect(latestRoomState(p1)).toMatchObject({
+      phase: 'playing',
+      reconnectingSeat: null,
+      reconnectSecondsRemaining: null,
+      connectedSeats: ['left', 'right'],
+    });
+    expect(p2Reconnected.sent.some((m) => m.type === 'snapshot')).toBe(true);
+    expect(onMatchResult).not.toHaveBeenCalled();
+  });
+
+  it('supports mutual post-match handshake: REMATCH+REMATCH, CHANGE FIGHTER, and LEAVE (OPPONENT LEFT)', () => {
+    const { room, isLoopRunning, isSelectTimerRunning, advanceTicks } = createRoomWithClock();
+    room.init('POST');
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2);
+    lockBothFighters(room, p1, p2, '02', '06');
+
+    // End bout 1 via forfeit
+    room.handleMessage(p2, serializeMessage({ type: 'forfeit' }));
+    expect(latestRoomState(p1).phase).toBe('ended');
+
+    // P1 picks REMATCH -> waiting for rival
+    room.handleMessage(p1, serializeMessage({ type: 'post_match_action', action: 'rematch' }));
+    expect(latestRoomState(p1).postMatchVotes).toEqual({ left: 'rematch', right: null });
+    expect(isLoopRunning()).toBe(false);
+
+    // P2 also picks REMATCH -> immediate bout 2 with exact same skins ('02' vs '06')
+    room.handleMessage(p2, serializeMessage({ type: 'post_match_action', action: 'rematch' }));
+    expect(isLoopRunning()).toBe(true);
+    expect(latestRoomState(p1)).toMatchObject({
+      phase: 'playing',
+      leftSkinId: '02',
+      rightSkinId: '06',
+      postMatchVotes: { left: null, right: null },
+    });
+
+    // End bout 2 -> P1 picks REMATCH, P2 picks CHANGE FIGHTER -> both return to live 2P Character Select with 20s timer!
+    advanceTicks(4);
+    room.handleMessage(p1, serializeMessage({ type: 'forfeit' }));
+    room.handleMessage(p1, serializeMessage({ type: 'post_match_action', action: 'rematch' }));
+    room.handleMessage(p2, serializeMessage({ type: 'post_match_action', action: 'change-fighter' }));
+    expect(isSelectTimerRunning()).toBe(true);
+    expect(latestRoomState(p1)).toMatchObject({
+      phase: 'selecting',
+      selectSecondsRemaining: SELECT_COUNTDOWN_SECONDS,
+      postMatchVotes: { left: null, right: null },
+    });
+
+    // Lock into bout 3, end it, then P2 leaves -> P1 sees OPPONENT LEFT
+    lockBothFighters(room, p1, p2, '03', '04');
+    room.handleMessage(p1, serializeMessage({ type: 'forfeit' }));
+    room.handleMessage(p2, serializeMessage({ type: 'post_match_action', action: 'leave' }));
+    expect(latestRoomState(p1)).toMatchObject({
+      phase: 'ended',
+      opponentLeft: true,
+    });
   });
 });

@@ -1,5 +1,9 @@
 import { TICK_RATE } from '../src/engine/matchEngine';
-import { normalizeRoomCode, parsePreferredSeat } from '../src/online/protocol';
+import {
+  normalizeRoomCode,
+  parsePreferredSeat,
+  parseSessionToken,
+} from '../src/online/protocol';
 import { BoxingRoomCore } from './boxingRoomCore';
 import { upgradeWebSocket } from './socketAdapter';
 
@@ -14,6 +18,7 @@ export class BoxingRoom implements DurableObject {
   private readonly core: BoxingRoomCore;
   private intervalId: ReturnType<typeof setInterval> | null = null;
   private selectTimerId: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimerId: ReturnType<typeof setInterval> | null = null;
   private lastTickAtMs = 0;
   private accumulatorMs = 0;
 
@@ -23,6 +28,8 @@ export class BoxingRoom implements DurableObject {
       stopLoop: () => this.stopFixedLoop(),
       startSelectTimer: (onSecond) => this.startSelectCountdown(onSecond),
       stopSelectTimer: () => this.stopSelectCountdown(),
+      startReconnectTimer: (onSecond) => this.startReconnectCountdown(onSecond),
+      stopReconnectTimer: () => this.stopReconnectCountdown(),
     });
   }
 
@@ -53,9 +60,10 @@ export class BoxingRoom implements DurableObject {
 
     if (url.pathname === '/ws') {
       const preferredSeat = parsePreferredSeat(url.searchParams.get('seat'));
+      const sessionToken = parseSessionToken(url.searchParams.get('token'));
       return upgradeWebSocket(request, {
         onConnect: (socket) => {
-          this.core.connect(socket, preferredSeat);
+          this.core.connect(socket, { preferredSeat, sessionToken });
         },
         onMessage: (socket, data) => {
           this.core.handleMessage(socket, data);
@@ -111,6 +119,20 @@ export class BoxingRoom implements DurableObject {
     if (this.selectTimerId !== null) {
       clearInterval(this.selectTimerId);
       this.selectTimerId = null;
+    }
+  }
+
+  private startReconnectCountdown(onSecond: () => void): void {
+    this.stopReconnectCountdown();
+    this.reconnectTimerId = setInterval(() => {
+      onSecond();
+    }, 1000);
+  }
+
+  private stopReconnectCountdown(): void {
+    if (this.reconnectTimerId !== null) {
+      clearInterval(this.reconnectTimerId);
+      this.reconnectTimerId = null;
     }
   }
 }

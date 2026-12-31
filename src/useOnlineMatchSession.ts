@@ -148,6 +148,7 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
       const isLiveConnected =
         currentSession.connectionStatus === 'connected' &&
         currentSession.phase === 'playing' &&
+        currentSession.reconnectingSeat === null &&
         currentMatch?.status === 'playing';
 
       accumulatorRef.current += deltaMs;
