@@ -102,8 +102,8 @@ export interface WebSocketOnlineClientDeps {
 const WS_OPEN = 1;
 const DEFAULT_PING_INTERVAL_MS = 2000;
 const DEFAULT_RECONNECT_DELAY_MS = 350;
-const MAX_RECONNECT_ATTEMPTS = 4;
-const SESSION_TOKEN_STORAGE_PREFIX = 'boxing-v2-seat-token:';
+// 6 attempts with capped backoff (~350+700+1050+1050+1050+1050 = 5.25s) covers the full 5s server grace window
+const MAX_RECONNECT_ATTEMPTS = 6;
 const EMPTY_PROCESSED_SEQS: ProcessedInputSeqs = { left: 0, right: 0 };
 
 export const INITIAL_ONLINE_SESSION_STATE: OnlineSessionState = {
@@ -154,27 +154,6 @@ function buildRoomWebSocketUrl(
 
 function isSameInput(a: PlayerInput | null, b: PlayerInput): boolean {
   return a !== null && a.moveX === b.moveX && a.moveY === b.moveY && a.punch === b.punch;
-}
-
-function saveSessionToken(roomCode: string, token: string): void {
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.setItem(`${SESSION_TOKEN_STORAGE_PREFIX}${roomCode}`, token);
-    }
-  } catch {
-    // Ignore storage restrictions
-  }
-}
-
-function clearStoredSessionToken(roomCode: string | null): void {
-  if (!roomCode) return;
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.removeItem(`${SESSION_TOKEN_STORAGE_PREFIX}${roomCode}`);
-    }
-  } catch {
-    // Ignore storage restrictions
-  }
 }
 
 export function createWebSocketOnlineClient(
@@ -297,9 +276,19 @@ export function createWebSocketOnlineClient(
   };
 
   const clearSessionCredentials = () => {
-    clearStoredSessionToken(state.roomCode);
     activeSessionToken = null;
     reconnectAttempts = 0;
+  };
+
+  const resetSession = (sendQueueCancel: boolean) => {
+    connectionGeneration += 1;
+    clearSessionCredentials();
+    teardownAllSockets(sendQueueCancel);
+    seq = 0;
+    lastSentInput = null;
+    lastDispatchedTick = -1;
+    matchEndDispatched = false;
+    updateState(INITIAL_ONLINE_SESSION_STATE);
   };
 
   const attachRoomSocket = (
@@ -345,7 +334,7 @@ export function createWebSocketOnlineClient(
       }
 
       reconnectAttempts += 1;
-      const delay = reconnectDelayMs * reconnectAttempts;
+      const delay = reconnectDelayMs * Math.min(reconnectAttempts, 3);
       updateState({
         connectionStatus: 'connecting',
         isLocalReconnecting: true,
@@ -379,7 +368,6 @@ export function createWebSocketOnlineClient(
           reconnectAttempts = 0;
           seq = 0;
           lastSentInput = null;
-          saveSessionToken(msg.roomCode, msg.sessionToken);
           updateState({
             connectionStatus: 'connected',
             isLocalReconnecting: false,
@@ -402,6 +390,7 @@ export function createWebSocketOnlineClient(
             (state.phase === 'ended' && (msg.phase === 'playing' || msg.phase === 'selecting')) ||
             (state.phase === 'selecting' && msg.phase === 'playing');
           if (startingFreshRound) {
+            lastSentInput = null;
             lastDispatchedTick = -1;
             matchEndDispatched = false;
           }
@@ -419,7 +408,7 @@ export function createWebSocketOnlineClient(
             postMatchVotes: msg.postMatchVotes,
             opponentLeft: msg.opponentLeft,
             matchResult: startingFreshRound ? null : state.matchResult,
-            matchState: msg.phase === 'selecting' ? null : state.matchState,
+            matchState: startingFreshRound || msg.phase === 'selecting' ? null : state.matchState,
           });
           break;
         }
@@ -491,6 +480,7 @@ export function createWebSocketOnlineClient(
       if (state.phase === 'playing' && activeSessionToken && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
         return; // Let onclose drive automatic mid-bout reconnect
       }
+      clearSessionCredentials();
       if (state.connectionStatus !== 'error') {
         updateState({
           connectionStatus: 'error',
@@ -591,14 +581,7 @@ export function createWebSocketOnlineClient(
         socket.send(serializeMessage({ type: 'post_match_action', action }));
       }
       if (action === 'leave') {
-        connectionGeneration += 1;
-        clearSessionCredentials();
-        teardownAllSockets(false);
-        seq = 0;
-        lastSentInput = null;
-        lastDispatchedTick = -1;
-        matchEndDispatched = false;
-        updateState(INITIAL_ONLINE_SESSION_STATE);
+        resetSession(false);
       }
     },
 
@@ -763,14 +746,7 @@ export function createWebSocketOnlineClient(
     },
 
     disconnect(): void {
-      connectionGeneration += 1;
-      clearSessionCredentials();
-      teardownAllSockets(true);
-      seq = 0;
-      lastSentInput = null;
-      lastDispatchedTick = -1;
-      matchEndDispatched = false;
-      updateState(INITIAL_ONLINE_SESSION_STATE);
+      resetSession(true);
     },
   };
 }

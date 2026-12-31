@@ -7,6 +7,7 @@ import { createTouchController } from '../input/touchInput';
 import { formatClock, formatOutcome } from '../matchHud';
 import type { OnlineClient } from '../online/onlineClient';
 import {
+  RECONNECT_GRACE_SECONDS,
   resolveDisplayNickname,
   type OnlineMatchOutcome,
 } from '../online/protocol';
@@ -97,16 +98,20 @@ export function OnlineRingScreen({
     };
   }, [inRing, onInRingChange]);
 
-  // Close non-freezing forfeit overlay whenever bout leaves playing state
+  const isAnyReconnecting =
+    sessionState.isLocalReconnecting ||
+    (sessionState.phase === 'playing' && sessionState.reconnectingSeat !== null);
+
+  // Close non-freezing forfeit overlay whenever bout leaves playing state or enters reconnect grace
   useEffect(() => {
-    if (sessionState.phase !== 'playing' || terminalOutcome !== null) {
+    if (sessionState.phase !== 'playing' || terminalOutcome !== null || isAnyReconnecting) {
       setForfeitMenuOpen(false);
     }
-  }, [sessionState.phase, terminalOutcome]);
+  }, [sessionState.phase, terminalOutcome, isAnyReconnecting]);
 
   // Esc / P toggles the non-freezing online match menu while bout runs live underneath
   useEffect(() => {
-    if (!inRing || sessionState.phase !== 'playing' || terminalOutcome !== null) {
+    if (!inRing || sessionState.phase !== 'playing' || terminalOutcome !== null || isAnyReconnecting) {
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -119,24 +124,24 @@ export function OnlineRingScreen({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inRing, sessionState.phase, terminalOutcome, onPlaySfx]);
+  }, [inRing, sessionState.phase, terminalOutcome, isAnyReconnecting, onPlaySfx]);
 
-  const handleBackToMain = () => {
+  const leaveCurrentRoom = () => {
     if (sessionState.phase === 'ended' && !sessionState.opponentLeft) {
       onlineClient.sendPostMatchAction('leave');
     } else {
       onlineClient.disconnect();
     }
+  };
+
+  const handleBackToMain = () => {
+    leaveCurrentRoom();
     onMainScreen();
   };
 
   const handleBackToLobby = () => {
     onPlaySfx?.('menu-back');
-    if (sessionState.phase === 'ended' && !sessionState.opponentLeft) {
-      onlineClient.sendPostMatchAction('leave');
-    } else {
-      onlineClient.disconnect();
-    }
+    leaveCurrentRoom();
   };
 
   if (inSelect) {
@@ -237,7 +242,7 @@ export function OnlineRingScreen({
             <button
               type="button"
               className="hud-icon-btn"
-              disabled={terminalOutcome !== null}
+              disabled={terminalOutcome !== null || isAnyReconnecting}
               aria-label={forfeitMenuOpen ? 'Close match menu' : 'Open match menu'}
               title={forfeitMenuOpen ? 'Resume (Esc / P)' : 'Menu (Esc / P)'}
               onClick={(event) => {
@@ -315,7 +320,7 @@ export function OnlineRingScreen({
           <div className="ring-overlay ring-overlay--reconnect" role="status" data-testid="reconnect-banner">
             <strong>OPPONENT RECONNECTING...</strong>
             <p className="overlay-score">
-              {sessionState.reconnectSecondsRemaining ?? 5}s
+              {sessionState.reconnectSecondsRemaining ?? RECONNECT_GRACE_SECONDS}s
             </p>
           </div>
         )}
@@ -369,9 +374,13 @@ export function OnlineRingScreen({
               {hud.leftScore} – {hud.rightScore}
             </p>
 
-            {sessionState.opponentLeft ? (
+            {sessionState.opponentLeft ||
+            sessionState.connectionStatus === 'closed' ||
+            sessionState.connectionStatus === 'error' ? (
               <>
-                <p className="overlay-status">OPPONENT LEFT</p>
+                <p className="overlay-status">
+                  {sessionState.opponentLeft ? 'OPPONENT LEFT' : 'DISCONNECTED'}
+                </p>
                 <div className="overlay-actions">
                   <button
                     type="button"

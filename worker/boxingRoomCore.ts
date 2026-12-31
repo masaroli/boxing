@@ -324,6 +324,12 @@ export class BoxingRoomCore {
 
     if (this.phase === 'playing' && this.matchState) {
       this.stopSimulation();
+      const staying = this.seats[otherSide(seat)];
+      if (staying) {
+        staying.input = IDLE_INPUT;
+        staying.pendingPunch = false;
+        staying.pendingPunchRelease = false;
+      }
       this.reconnectingSeat = seat;
       this.reconnectSecondsRemaining = RECONNECT_GRACE_SECONDS;
       this.broadcastRoomState();
@@ -342,14 +348,22 @@ export class BoxingRoomCore {
   }
 
   private tryReattachSeat(socket: RoomSocket, sessionToken: string): FighterSide | null {
-    if (this.phase !== 'playing' || !this.matchState || this.reconnectingSeat === null) {
-      return null;
-    }
-    const targetSeat = this.reconnectingSeat;
-    if (this.seats[targetSeat] !== null || this.seatTokens[targetSeat] !== sessionToken) {
+    if (this.phase !== 'playing' || !this.matchState) {
       return null;
     }
 
+    let targetSeat: FighterSide | null = null;
+    if (this.seatTokens.left === sessionToken) {
+      targetSeat = 'left';
+    } else if (this.seatTokens.right === sessionToken) {
+      targetSeat = 'right';
+    }
+    if (!targetSeat) {
+      return null;
+    }
+
+    // Handle half-open mobile sockets: replace stale socket before closing it so its close event no-ops
+    const staleSocket = this.seats[targetSeat]?.socket ?? null;
     const restoredSlot = createSeatSlot(socket, targetSeat);
     restoredSlot.nickname = this.seatNicknames[targetSeat];
     restoredSlot.cursorSkinId = targetSeat === 'left' ? this.leftSkinId : this.rightSkinId;
@@ -359,9 +373,22 @@ export class BoxingRoomCore {
     this.seatLastProcessedSeq[targetSeat] = 0;
     this.seats[targetSeat] = restoredSlot;
 
-    this.stopReconnectGrace();
-    this.reconnectingSeat = null;
-    this.reconnectSecondsRemaining = null;
+    if (staleSocket && staleSocket !== socket) {
+      this.safeClose(staleSocket, NORMAL_CLOSE_CODE, 'session_replaced');
+    }
+
+    const staying = this.seats[otherSide(targetSeat)];
+    if (staying) {
+      staying.input = IDLE_INPUT;
+      staying.pendingPunch = false;
+      staying.pendingPunchRelease = false;
+    }
+
+    if (this.reconnectingSeat === targetSeat) {
+      this.stopReconnectGrace();
+      this.reconnectingSeat = null;
+      this.reconnectSecondsRemaining = null;
+    }
 
     this.safeSend(socket, {
       type: 'welcome',
@@ -597,7 +624,8 @@ export class BoxingRoomCore {
     this.reconnectSecondsRemaining = null;
     this.phase = 'ended';
     this.postMatchVotes = { left: null, right: null };
-    this.opponentLeft = markOpponentLeft;
+    this.opponentLeft =
+      markOpponentLeft || this.seats.left === null || this.seats.right === null;
 
     const terminalState: MatchState =
       this.matchState.status === 'finished'

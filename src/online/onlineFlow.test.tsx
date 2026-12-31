@@ -60,6 +60,7 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
       tick: (() => void) | null;
       selectTick: (() => void) | null;
       reconnectTick: (() => void) | null;
+      seatSockets: Partial<Record<'left' | 'right', { clientWs: ClientWebSocketLike; serverSocket: RoomSocket }>>;
     }
   >();
   let nextCodeIndex = 0;
@@ -72,6 +73,9 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
         tick: null as (() => void) | null,
         selectTick: null as (() => void) | null,
         reconnectTick: null as (() => void) | null,
+        seatSockets: {} as Partial<
+          Record<'left' | 'right', { clientWs: ClientWebSocketLike; serverSocket: RoomSocket }>
+        >,
         core: null as unknown as BoxingRoomCore,
       };
       box.core = new BoxingRoomCore({
@@ -178,6 +182,12 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
           return clientWs;
         };
 
+        let createdClientWs!: ClientWebSocketLike;
+        const bindRoomSocket = (ws: ClientWebSocketLike) => {
+          createdClientWs = ws;
+          return ws;
+        };
+
         if (parsedUrl.pathname === '/ws/quickmatch') {
           return createPairedSocket({
             onOpen: (serverSocket) => queue.enqueue(serverSocket),
@@ -192,11 +202,18 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
         const sessionToken = parseSessionToken(parsedUrl.searchParams.get('token'));
         const entry = getOrCreateEntry(code);
 
-        return createPairedSocket({
-          onOpen: (serverSocket) => entry.core.connect(serverSocket, { preferredSeat, sessionToken }),
-          onMessage: (serverSocket, data) => entry.core.handleMessage(serverSocket, data),
-          onDisconnect: (serverSocket) => entry.core.disconnect(serverSocket),
-        });
+        return bindRoomSocket(
+          createPairedSocket({
+            onOpen: (serverSocket) => {
+              const seat = entry.core.connect(serverSocket, { preferredSeat, sessionToken });
+              if (seat) {
+                entry.seatSockets[seat] = { clientWs: createdClientWs, serverSocket };
+              }
+            },
+            onMessage: (serverSocket, data) => entry.core.handleMessage(serverSocket, data),
+            onDisconnect: (serverSocket) => entry.core.disconnect(serverSocket),
+          }),
+        );
       },
     });
 
@@ -227,7 +244,19 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
     }
   };
 
-  return { makeClient, advanceRoomTicks, advanceSelectSeconds, advanceReconnectSeconds };
+  const dropRoomSocket = (code: string, seat: 'left' | 'right') => {
+    const pair = rooms.get(code)?.seatSockets[seat];
+    if (!pair) return;
+    pair.clientWs.close(1006, 'Simulated network drop');
+  };
+
+  return {
+    makeClient,
+    advanceRoomTicks,
+    advanceSelectSeconds,
+    advanceReconnectSeconds,
+    dropRoomSocket,
+  };
 }
 
 describe('Online Room End-to-End Flow', () => {
@@ -966,5 +995,81 @@ describe('Online Room End-to-End Flow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /online lobby/i }));
     expect(screen.getByRole('button', { name: /create room/i })).toBeInTheDocument();
+  });
+
+  it('recovers seamlessly when rival or local player drops and auto-reconnects within 5s, and handles post-match leave / OPPONENT LEFT', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+
+    render(<App onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    act(() => {
+      p1Client.lockFighter('01');
+      p2Client.lockFighter('05');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+    });
+
+    // 1) Rival (P2) suffers an unexpected 1006 drop -> banner shows OPPONENT RECONNECTING... -> P2 auto-reconnects with token!
+    act(() => {
+      server.dropRoomSocket('ABCD', 'right');
+    });
+    expect(screen.getByTestId('reconnect-banner')).toHaveTextContent('OPPONENT RECONNECTING...');
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('reconnect-banner')).not.toBeInTheDocument();
+
+    // 2) Local player (P1) suffers a 1006 drop -> auto-reconnects with token -> predictor resets cleanly & movement works!
+    act(() => {
+      server.dropRoomSocket('ABCD', 'left');
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('RECONNECTING...');
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('RECONNECTING...')).not.toBeInTheDocument();
+
+    const xAfterReconnect = p1Client.getState().matchState!.left.x;
+    act(() => {
+      fireEvent.keyDown(window, { code: 'ArrowRight', key: 'ArrowRight' });
+      vi.advanceTimersByTime(50);
+      server.advanceRoomTicks('ABCD', 6);
+      fireEvent.keyUp(window, { code: 'ArrowRight', key: 'ArrowRight' });
+    });
+    expect(p1Client.getState().matchState!.left.x).toBeGreaterThan(xAfterReconnect);
+
+    // 3) End bout, P2 leaves via MAIN SCREEN (post_match_action: 'leave') -> P1 sees OPPONENT LEFT and exits cleanly
+    act(() => {
+      p2Client.forfeit();
+    });
+    expect(screen.getByText(/opponent forfeited — you win/i)).toBeInTheDocument();
+    expect(screen.queryByText('OPPONENT LEFT')).not.toBeInTheDocument();
+
+    act(() => {
+      p2Client.sendPostMatchAction('leave');
+    });
+    expect(screen.getByText('OPPONENT LEFT')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^rematch$/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
+    expect(screen.getByRole('menuitem', { name: /online fight/i })).toBeInTheDocument();
   });
 });

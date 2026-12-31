@@ -567,4 +567,73 @@ describe('BoxingRoomCore', () => {
       opponentLeft: true,
     });
   });
+
+  it('replaces a half-open mobile socket on valid session token reconnect and ignores stale socket close', () => {
+    const onMatchResult = vi.fn();
+    const { room, isLoopRunning, advanceTicks } = createRoomWithClock(onMatchResult);
+    room.init('HALF');
+    const p1 = new FakeSocket();
+    const p2Old = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2Old);
+    const p2Token = p2Old.sent[0].type === 'welcome' ? p2Old.sent[0].sessionToken : '';
+
+    lockBothFighters(room, p1, p2Old, '01', '05');
+    advanceTicks(READY_LOCK_TICKS + 4);
+    expect(isLoopRunning()).toBe(true);
+
+    // Client reconnects with its valid token BEFORE the server sees the old socket close
+    const p2Fresh = new FakeSocket();
+    expect(room.connect(p2Fresh, { sessionToken: p2Token })).toBe('right');
+    expect(p2Old.closed).toBe(true);
+    expect(isLoopRunning()).toBe(true);
+    expect(p2Fresh.sent.some((m) => m.type === 'snapshot')).toBe(true);
+
+    // Late close event from the stale socket must NOT pause or forfeit the active bout
+    room.disconnect(p2Old);
+    expect(isLoopRunning()).toBe(true);
+    expect(latestRoomState(p1)).toMatchObject({
+      phase: 'playing',
+      reconnectingSeat: null,
+      opponentLeft: false,
+      connectedSeats: ['left', 'right'],
+    });
+    expect(onMatchResult).not.toHaveBeenCalled();
+  });
+
+  it('marks opponentLeft on raw post-match disconnect and when forfeiting while rival is in reconnect grace', () => {
+    const { room, advanceTicks } = createRoomWithClock();
+    room.init('DISC');
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2);
+    lockBothFighters(room, p1, p2, '01', '05');
+    advanceTicks(READY_LOCK_TICKS + 2);
+
+    // Case 1: raw socket drop during 'ended' sets opponentLeft for the staying player
+    room.handleMessage(p1, serializeMessage({ type: 'forfeit' }));
+    expect(latestRoomState(p1)).toMatchObject({ phase: 'ended', opponentLeft: false });
+    room.disconnect(p2);
+    expect(latestRoomState(p1)).toMatchObject({ phase: 'ended', opponentLeft: true });
+
+    // Case 2: fresh room where P2 drops mid-bout and P1 forfeits during reconnect grace
+    const { room: room2, advanceTicks: advance2 } = createRoomWithClock();
+    room2.init('GRCF');
+    const a1 = new FakeSocket();
+    const a2 = new FakeSocket();
+    room2.connect(a1);
+    room2.connect(a2);
+    lockBothFighters(room2, a1, a2, '02', '04');
+    advance2(READY_LOCK_TICKS + 2);
+
+    room2.disconnect(a2);
+    expect(latestRoomState(a1)).toMatchObject({ phase: 'playing', reconnectingSeat: 'right' });
+    room2.handleMessage(a1, serializeMessage({ type: 'forfeit' }));
+    expect(latestRoomState(a1)).toMatchObject({
+      phase: 'ended',
+      reconnectingSeat: null,
+      opponentLeft: true,
+    });
+  });
 });
