@@ -7,6 +7,7 @@ import type {
 import {
   DEFAULT_ONLINE_LEFT_SKIN_ID,
   DEFAULT_ONLINE_RIGHT_SKIN_ID,
+  EMPTY_POST_MATCH_VOTES,
   EMPTY_ROOM_SEATS,
   normalizeRoomCode,
   parseQueueServerMessage,
@@ -14,6 +15,8 @@ import {
   sanitizeNickname,
   serializeMessage,
   type MatchResult,
+  type PostMatchAction,
+  type PostMatchVotesSnapshot,
   type ProcessedInputSeqs,
   type QueueErrorCode,
   type RoomErrorCode,
@@ -36,6 +39,10 @@ export interface OnlineSessionState {
   readonly rightSkinId: string;
   readonly seats: RoomSeatsSnapshot;
   readonly selectSecondsRemaining: number | null;
+  readonly reconnectingSeat: FighterSide | null;
+  readonly reconnectSecondsRemaining: number | null;
+  readonly isLocalReconnecting: boolean;
+  readonly postMatchVotes: PostMatchVotesSnapshot;
   readonly opponentLeft: boolean;
   readonly pingMs: number | null;
   readonly lastProcessedSeq: ProcessedInputSeqs;
@@ -57,6 +64,8 @@ export interface OnlineClient {
   setNickname(nickname: string): void;
   selectCursor(skinId: string): void;
   lockFighter(skinId: string): void;
+  forfeit(): void;
+  sendPostMatchAction(action: PostMatchAction): void;
   startQuickmatch(): void;
   cancelQuickmatch(): void;
   createRoom(): Promise<string | null>;
@@ -87,10 +96,14 @@ export interface WebSocketOnlineClientDeps {
   readonly createSocket?: (url: string) => ClientWebSocketLike;
   readonly nowFn?: () => number;
   readonly pingIntervalMs?: number;
+  readonly reconnectDelayMs?: number;
 }
 
 const WS_OPEN = 1;
 const DEFAULT_PING_INTERVAL_MS = 2000;
+const DEFAULT_RECONNECT_DELAY_MS = 350;
+// 6 attempts with capped backoff (~350+700+1050+1050+1050+1050 = 5.25s) covers the full 5s server grace window
+const MAX_RECONNECT_ATTEMPTS = 6;
 const EMPTY_PROCESSED_SEQS: ProcessedInputSeqs = { left: 0, right: 0 };
 
 export const INITIAL_ONLINE_SESSION_STATE: OnlineSessionState = {
@@ -104,6 +117,10 @@ export const INITIAL_ONLINE_SESSION_STATE: OnlineSessionState = {
   rightSkinId: DEFAULT_ONLINE_RIGHT_SKIN_ID,
   seats: EMPTY_ROOM_SEATS,
   selectSecondsRemaining: null,
+  reconnectingSeat: null,
+  reconnectSecondsRemaining: null,
+  isLocalReconnecting: false,
+  postMatchVotes: EMPTY_POST_MATCH_VOTES,
   opponentLeft: false,
   pingMs: null,
   lastProcessedSeq: EMPTY_PROCESSED_SEQS,
@@ -122,12 +139,17 @@ function buildWebSocketUrl(baseOrigin: string, path: string): string {
 function buildRoomWebSocketUrl(
   baseOrigin: string,
   roomCode: string,
-  preferredSeat?: FighterSide,
+  options?: { preferredSeat?: FighterSide; sessionToken?: string },
 ): string {
-  const path = preferredSeat
-    ? `/ws/rooms/${roomCode}?seat=${preferredSeat}`
-    : `/ws/rooms/${roomCode}`;
-  return buildWebSocketUrl(baseOrigin, path);
+  const url = new URL(`/ws/rooms/${roomCode}`, baseOrigin);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  if (options?.preferredSeat) {
+    url.searchParams.set('seat', options.preferredSeat);
+  }
+  if (options?.sessionToken) {
+    url.searchParams.set('token', options.sessionToken);
+  }
+  return url.toString();
 }
 
 function isSameInput(a: PlayerInput | null, b: PlayerInput): boolean {
@@ -147,11 +169,15 @@ export function createWebSocketOnlineClient(
     ((url: string) => new WebSocket(url) as unknown as ClientWebSocketLike);
   const nowFn = deps.nowFn ?? (() => Date.now());
   const pingIntervalMs = deps.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
+  const reconnectDelayMs = deps.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
 
   let state: OnlineSessionState = INITIAL_ONLINE_SESSION_STATE;
   let socket: ClientWebSocketLike | null = null;
   let queueSocket: ClientWebSocketLike | null = null;
   let pingTimerId: ReturnType<typeof setInterval> | null = null;
+  let reconnectTimerId: ReturnType<typeof setTimeout> | null = null;
+  let activeSessionToken: string | null = null;
+  let reconnectAttempts = 0;
   let currentNickname = '';
   let connectionGeneration = 0;
   let seq = 0;
@@ -195,6 +221,13 @@ export function createWebSocketOnlineClient(
     }
   };
 
+  const stopReconnectTimer = () => {
+    if (reconnectTimerId !== null) {
+      clearTimeout(reconnectTimerId);
+      reconnectTimerId = null;
+    }
+  };
+
   const sendPingFrame = (ws: ClientWebSocketLike) => {
     if (socket !== ws || ws.readyState !== WS_OPEN) return;
     try {
@@ -216,6 +249,7 @@ export function createWebSocketOnlineClient(
 
   const teardownRoomSocket = () => {
     stopPingLoop();
+    stopReconnectTimer();
     if (!socket) return;
     const current = socket;
     socket = null;
@@ -241,26 +275,82 @@ export function createWebSocketOnlineClient(
     teardownRoomSocket();
   };
 
-  const connectToRoom = (
-    roomCode: string,
-    preferredSeat?: FighterSide,
-    nextQuickmatchStatus: QuickmatchStatus = 'idle',
-  ) => {
-    teardownAllSockets(nextQuickmatchStatus === 'idle');
+  const clearSessionCredentials = () => {
+    activeSessionToken = null;
+    reconnectAttempts = 0;
+  };
+
+  const resetSession = (sendQueueCancel: boolean) => {
+    connectionGeneration += 1;
+    clearSessionCredentials();
+    teardownAllSockets(sendQueueCancel);
     seq = 0;
     lastSentInput = null;
     lastDispatchedTick = -1;
     matchEndDispatched = false;
+    updateState(INITIAL_ONLINE_SESSION_STATE);
+  };
 
-    updateState({
-      ...INITIAL_ONLINE_SESSION_STATE,
-      connectionStatus: 'connecting',
-      quickmatchStatus: nextQuickmatchStatus,
-      roomCode,
-    });
+  const attachRoomSocket = (
+    roomCode: string,
+    options?: {
+      preferredSeat?: FighterSide;
+      sessionToken?: string;
+      isReconnect?: boolean;
+    },
+  ) => {
+    stopPingLoop();
+    stopReconnectTimer();
+    const generation = connectionGeneration;
 
-    const ws = createSocket(buildRoomWebSocketUrl(getOrigin(), roomCode, preferredSeat));
+    const ws = createSocket(
+      buildRoomWebSocketUrl(getOrigin(), roomCode, {
+        preferredSeat: options?.preferredSeat,
+        sessionToken: options?.sessionToken,
+      }),
+    );
     socket = ws;
+
+    const scheduleMidBoutReconnect = () => {
+      const canAutoReconnect =
+        generation === connectionGeneration &&
+        state.phase === 'playing' &&
+        !state.opponentLeft &&
+        activeSessionToken !== null &&
+        reconnectAttempts < MAX_RECONNECT_ATTEMPTS;
+
+      if (!canAutoReconnect) {
+        clearSessionCredentials();
+        if (state.connectionStatus !== 'error') {
+          updateState({
+            connectionStatus: 'closed',
+            quickmatchStatus: 'idle',
+            isLocalReconnecting: false,
+          });
+        } else {
+          updateState({ isLocalReconnecting: false });
+        }
+        return;
+      }
+
+      reconnectAttempts += 1;
+      const delay = reconnectDelayMs * Math.min(reconnectAttempts, 3);
+      updateState({
+        connectionStatus: 'connecting',
+        isLocalReconnecting: true,
+        errorCode: null,
+        errorMessage: null,
+      });
+
+      reconnectTimerId = setTimeout(() => {
+        reconnectTimerId = null;
+        if (generation !== connectionGeneration || !activeSessionToken) return;
+        attachRoomSocket(roomCode, {
+          sessionToken: activeSessionToken,
+          isReconnect: true,
+        });
+      }, delay);
+    };
 
     ws.onopen = () => {
       if (socket !== ws) return;
@@ -274,8 +364,13 @@ export function createWebSocketOnlineClient(
 
       switch (msg.type) {
         case 'welcome':
+          activeSessionToken = msg.sessionToken;
+          reconnectAttempts = 0;
+          seq = 0;
+          lastSentInput = null;
           updateState({
             connectionStatus: 'connected',
+            isLocalReconnecting: false,
             roomCode: msg.roomCode,
             seat: msg.seat,
             phase: msg.phase,
@@ -284,13 +379,21 @@ export function createWebSocketOnlineClient(
             errorCode: null,
             errorMessage: null,
           });
-          if (currentNickname && ws.readyState === WS_OPEN) {
+          if (!options?.isReconnect && currentNickname && ws.readyState === WS_OPEN) {
             ws.send(serializeMessage({ type: 'set_nickname', nickname: currentNickname }));
           }
           startPingLoop(ws);
           break;
 
-        case 'room_state':
+        case 'room_state': {
+          const startingFreshRound =
+            (state.phase === 'ended' && (msg.phase === 'playing' || msg.phase === 'selecting')) ||
+            (state.phase === 'selecting' && msg.phase === 'playing');
+          if (startingFreshRound) {
+            lastSentInput = null;
+            lastDispatchedTick = -1;
+            matchEndDispatched = false;
+          }
           updateState({
             roomCode: msg.roomCode,
             phase: msg.phase,
@@ -300,9 +403,15 @@ export function createWebSocketOnlineClient(
             rightSkinId: msg.rightSkinId,
             seats: msg.seats,
             selectSecondsRemaining: msg.selectSecondsRemaining,
+            reconnectingSeat: msg.reconnectingSeat,
+            reconnectSecondsRemaining: msg.reconnectSecondsRemaining,
+            postMatchVotes: msg.postMatchVotes,
             opponentLeft: msg.opponentLeft,
+            matchResult: startingFreshRound ? null : state.matchResult,
+            matchState: startingFreshRound || msg.phase === 'selecting' ? null : state.matchState,
           });
           break;
+        }
 
         case 'snapshot': {
           const isFreshTick = msg.tick > lastDispatchedTick;
@@ -316,6 +425,7 @@ export function createWebSocketOnlineClient(
           updateState({
             phase: 'playing',
             quickmatchStatus: 'idle',
+            isLocalReconnecting: false,
             lastProcessedSeq: msg.lastProcessedSeq,
             matchState: msg.state,
           });
@@ -331,6 +441,9 @@ export function createWebSocketOnlineClient(
           updateState({
             phase: 'ended',
             quickmatchStatus: 'idle',
+            isLocalReconnecting: false,
+            reconnectingSeat: null,
+            reconnectSecondsRemaining: null,
             lastProcessedSeq: msg.lastProcessedSeq,
             matchState: msg.state,
             matchResult: msg.result,
@@ -348,9 +461,12 @@ export function createWebSocketOnlineClient(
 
         case 'error':
           stopPingLoop();
+          stopReconnectTimer();
+          clearSessionCredentials();
           updateState({
             connectionStatus: 'error',
             quickmatchStatus: 'idle',
+            isLocalReconnecting: false,
             errorCode: msg.code,
             errorMessage: msg.message,
           });
@@ -361,10 +477,15 @@ export function createWebSocketOnlineClient(
     ws.onerror = () => {
       if (socket !== ws) return;
       stopPingLoop();
+      if (state.phase === 'playing' && activeSessionToken && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+        return; // Let onclose drive automatic mid-bout reconnect
+      }
+      clearSessionCredentials();
       if (state.connectionStatus !== 'error') {
         updateState({
           connectionStatus: 'error',
           quickmatchStatus: 'idle',
+          isLocalReconnecting: false,
           errorCode: 'CONNECTION_FAILED',
           errorMessage: 'Unable to reach game server.',
         });
@@ -375,10 +496,33 @@ export function createWebSocketOnlineClient(
       if (socket !== ws) return;
       stopPingLoop();
       socket = null;
-      if (state.connectionStatus !== 'error') {
-        updateState({ connectionStatus: 'closed', quickmatchStatus: 'idle' });
+      if (state.connectionStatus === 'error') {
+        return;
       }
+      scheduleMidBoutReconnect();
     };
+  };
+
+  const connectToRoom = (
+    roomCode: string,
+    preferredSeat?: FighterSide,
+    nextQuickmatchStatus: QuickmatchStatus = 'idle',
+  ) => {
+    teardownAllSockets(nextQuickmatchStatus === 'idle');
+    clearSessionCredentials();
+    seq = 0;
+    lastSentInput = null;
+    lastDispatchedTick = -1;
+    matchEndDispatched = false;
+
+    updateState({
+      ...INITIAL_ONLINE_SESSION_STATE,
+      connectionStatus: 'connecting',
+      quickmatchStatus: nextQuickmatchStatus,
+      roomCode,
+    });
+
+    attachRoomSocket(roomCode, { preferredSeat });
   };
 
   return {
@@ -425,8 +569,25 @@ export function createWebSocketOnlineClient(
       socket.send(serializeMessage({ type: 'select_lock', skinId }));
     },
 
+    forfeit(): void {
+      if (!socket || socket.readyState !== WS_OPEN || state.phase !== 'playing') {
+        return;
+      }
+      socket.send(serializeMessage({ type: 'forfeit' }));
+    },
+
+    sendPostMatchAction(action: PostMatchAction): void {
+      if (socket && socket.readyState === WS_OPEN && state.phase === 'ended') {
+        socket.send(serializeMessage({ type: 'post_match_action', action }));
+      }
+      if (action === 'leave') {
+        resetSession(false);
+      }
+    },
+
     startQuickmatch(): void {
       connectionGeneration += 1;
+      clearSessionCredentials();
       teardownAllSockets(true);
 
       updateState({
@@ -497,12 +658,14 @@ export function createWebSocketOnlineClient(
 
     cancelQuickmatch(): void {
       connectionGeneration += 1;
+      clearSessionCredentials();
       teardownAllSockets(true);
       updateState(INITIAL_ONLINE_SESSION_STATE);
     },
 
     async createRoom(): Promise<string | null> {
       const generation = ++connectionGeneration;
+      clearSessionCredentials();
       teardownAllSockets(true);
       updateState({
         ...INITIAL_ONLINE_SESSION_STATE,
@@ -552,6 +715,7 @@ export function createWebSocketOnlineClient(
 
     async joinRoom(rawCode: string): Promise<void> {
       connectionGeneration += 1;
+      clearSessionCredentials();
       const code = normalizeRoomCode(rawCode);
       if (!code) {
         teardownAllSockets(true);
@@ -582,13 +746,7 @@ export function createWebSocketOnlineClient(
     },
 
     disconnect(): void {
-      connectionGeneration += 1;
-      teardownAllSockets(true);
-      seq = 0;
-      lastSentInput = null;
-      lastDispatchedTick = -1;
-      matchEndDispatched = false;
-      updateState(INITIAL_ONLINE_SESSION_STATE);
+      resetSession(true);
     },
   };
 }

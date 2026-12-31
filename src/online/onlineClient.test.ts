@@ -80,6 +80,7 @@ describe('createWebSocketOnlineClient', () => {
       roomCode: 'ABCD',
       seat: 'left',
       phase: 'waiting',
+      sessionToken: 'tok-1',
       leftSkinId: '01',
       rightSkinId: '02',
     });
@@ -123,6 +124,7 @@ describe('createWebSocketOnlineClient', () => {
     ]);
 
     // Receive match_end and verify result + terminal events
+    const koOutcome = { winner: 'left', reason: 'ko' } as const;
     const result: MatchResult = {
       roomCode: 'ABCD',
       leftSkinId: '01',
@@ -131,14 +133,14 @@ describe('createWebSocketOnlineClient', () => {
       rightNickname: 'P2',
       leftScore: 50,
       rightScore: 10,
-      outcome: { winner: 'left', reason: 'ko' },
+      outcome: koOutcome,
       durationTicks: 1200,
     };
     ws.emitServer({
       type: 'match_end',
       result,
-      state: { ...matchState, status: 'finished', outcome: result.outcome },
-      events: [{ type: 'match-ended', outcome: result.outcome, tick: 1200 }],
+      state: { ...matchState, status: 'finished', outcome: koOutcome },
+      events: [{ type: 'match-ended', outcome: koOutcome, tick: 1200 }],
       lastProcessedSeq: { left: 2, right: 0 },
     });
 
@@ -146,7 +148,7 @@ describe('createWebSocketOnlineClient', () => {
     expect(client.getState().matchResult).toEqual(result);
     expect(receivedEvents).toEqual([
       { type: 'bell', tick: 90 },
-      { type: 'match-ended', outcome: result.outcome, tick: 1200 },
+      { type: 'match-ended', outcome: koOutcome, tick: 1200 },
     ]);
 
     client.disconnect();
@@ -282,6 +284,7 @@ describe('createWebSocketOnlineClient', () => {
       roomCode: 'K9M2',
       seat: 'right',
       phase: 'waiting',
+      sessionToken: 'tok-q',
       leftSkinId: '01',
       rightSkinId: '02',
     });
@@ -299,6 +302,9 @@ describe('createWebSocketOnlineClient', () => {
         right: { connected: true, nickname: 'TYSON', cursorSkinId: '05', lockedSkinId: null },
       },
       selectSecondsRemaining: 20,
+      reconnectingSeat: null,
+      reconnectSecondsRemaining: null,
+      postMatchVotes: { left: null, right: null },
       opponentLeft: false,
     });
     expect(client.getState().quickmatchStatus).toBe('idle');
@@ -327,6 +333,7 @@ describe('createWebSocketOnlineClient', () => {
       roomCode: 'ABCD',
       seat: 'left',
       phase: 'waiting',
+      sessionToken: 'tok-m',
       leftSkinId: '01',
       rightSkinId: '05',
     });
@@ -348,6 +355,9 @@ describe('createWebSocketOnlineClient', () => {
         right: { connected: true, nickname: '', cursorSkinId: '05', lockedSkinId: null },
       },
       selectSecondsRemaining: 20,
+      reconnectingSeat: null,
+      reconnectSecondsRemaining: null,
+      postMatchVotes: { left: null, right: null },
       opponentLeft: false,
     });
 
@@ -384,6 +394,7 @@ describe('createWebSocketOnlineClient', () => {
         roomCode: 'ABCD',
         seat: 'left',
         phase: 'waiting',
+        sessionToken: 'tok-ping',
         leftSkinId: '01',
         rightSkinId: '05',
       });
@@ -410,6 +421,92 @@ describe('createWebSocketOnlineClient', () => {
       vi.advanceTimersByTime(6000);
       expect(sockets[0].sent).toHaveLength(countAtDisconnect);
       expect(client.getState().pingMs).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('auto-reconnects mid-bout using the seat session token and sends forfeit/post-match actions', async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: MockWebSocket[] = [];
+      const client = createWebSocketOnlineClient({
+        baseOrigin: 'http://localhost:5173',
+        pingIntervalMs: 0,
+        reconnectDelayMs: 200,
+        createSocket: (url) => {
+          const ws = new MockWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+      });
+
+      await client.joinRoom('ABCD');
+      sockets[0].emitOpen();
+      sockets[0].emitServer({
+        type: 'welcome',
+        roomCode: 'ABCD',
+        seat: 'right',
+        phase: 'playing',
+        sessionToken: 'seat-secret-42',
+        leftSkinId: '01',
+        rightSkinId: '05',
+      });
+
+      // Unexpected drop mid-bout triggers auto-reconnect with ?token=seat-secret-42
+      sockets[0].close(1006, 'network_drop');
+      expect(client.getState().isLocalReconnecting).toBe(true);
+
+      vi.advanceTimersByTime(200);
+      expect(sockets).toHaveLength(2);
+      expect(sockets[1].url).toBe('ws://localhost:5173/ws/rooms/ABCD?token=seat-secret-42');
+
+      sockets[1].emitOpen();
+      sockets[1].emitServer({
+        type: 'welcome',
+        roomCode: 'ABCD',
+        seat: 'right',
+        phase: 'playing',
+        sessionToken: 'seat-secret-42',
+        leftSkinId: '01',
+        rightSkinId: '05',
+      });
+      expect(client.getState().isLocalReconnecting).toBe(false);
+
+      // Forfeit sends { type: 'forfeit' }
+      client.forfeit();
+      expect(sockets[1].sent.map((raw) => parseClientMessage(raw))).toContainEqual({
+        type: 'forfeit',
+      });
+
+      // After match_end, post_match_action transmits rematch and leave cleanly
+      const matchState = createMatch({ seed: 1 });
+      sockets[1].emitServer({
+        type: 'match_end',
+        result: {
+          roomCode: 'ABCD',
+          leftSkinId: '01',
+          rightSkinId: '05',
+          leftNickname: 'P1',
+          rightNickname: 'P2',
+          leftScore: 10,
+          rightScore: 4,
+          outcome: { reason: 'forfeit', winner: 'left' },
+          durationTicks: 100,
+        },
+        state: { ...matchState, status: 'finished' },
+        events: [],
+        lastProcessedSeq: { left: 0, right: 0 },
+      });
+
+      client.sendPostMatchAction('rematch');
+      expect(sockets[1].sent.map((raw) => parseClientMessage(raw))).toContainEqual({
+        type: 'post_match_action',
+        action: 'rematch',
+      });
+
+      client.sendPostMatchAction('leave');
+      expect(client.getState().connectionStatus).toBe('idle');
     } finally {
       vi.useRealTimers();
     }

@@ -10,7 +10,13 @@ import {
   createWebSocketOnlineClient,
   type ClientWebSocketLike,
 } from './onlineClient';
-import { normalizeRoomCode, parsePreferredSeat, type MatchResult } from './protocol';
+import {
+  normalizeRoomCode,
+  parsePreferredSeat,
+  parseSessionToken,
+  RECONNECT_GRACE_SECONDS,
+  type MatchResult,
+} from './protocol';
 
 function createMockAudioEngine() {
   const sfxLog: SfxId[] = [];
@@ -49,7 +55,13 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
 function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void) {
   const rooms = new Map<
     string,
-    { core: BoxingRoomCore; tick: (() => void) | null; selectTick: (() => void) | null }
+    {
+      core: BoxingRoomCore;
+      tick: (() => void) | null;
+      selectTick: (() => void) | null;
+      reconnectTick: (() => void) | null;
+      seatSockets: Partial<Record<'left' | 'right', { clientWs: ClientWebSocketLike; serverSocket: RoomSocket }>>;
+    }
   >();
   let nextCodeIndex = 0;
   const allocatedCodes = ['ABCD', 'WXYZ', 'K9M2', 'R7T8'];
@@ -60,6 +72,10 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
       const box = {
         tick: null as (() => void) | null,
         selectTick: null as (() => void) | null,
+        reconnectTick: null as (() => void) | null,
+        seatSockets: {} as Partial<
+          Record<'left' | 'right', { clientWs: ClientWebSocketLike; serverSocket: RoomSocket }>
+        >,
         core: null as unknown as BoxingRoomCore,
       };
       box.core = new BoxingRoomCore({
@@ -74,6 +90,12 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
         },
         stopSelectTimer() {
           box.selectTick = null;
+        },
+        startReconnectTimer(onSecond) {
+          box.reconnectTick = onSecond;
+        },
+        stopReconnectTimer() {
+          box.reconnectTick = null;
         },
         onMatchResult,
         seed: 11,
@@ -160,6 +182,12 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
           return clientWs;
         };
 
+        let createdClientWs!: ClientWebSocketLike;
+        const bindRoomSocket = (ws: ClientWebSocketLike) => {
+          createdClientWs = ws;
+          return ws;
+        };
+
         if (parsedUrl.pathname === '/ws/quickmatch') {
           return createPairedSocket({
             onOpen: (serverSocket) => queue.enqueue(serverSocket),
@@ -171,13 +199,21 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
         const rawCode = parsedUrl.pathname.split('/').pop() ?? '';
         const code = normalizeRoomCode(rawCode) ?? rawCode;
         const preferredSeat = parsePreferredSeat(parsedUrl.searchParams.get('seat'));
+        const sessionToken = parseSessionToken(parsedUrl.searchParams.get('token'));
         const entry = getOrCreateEntry(code);
 
-        return createPairedSocket({
-          onOpen: (serverSocket) => entry.core.connect(serverSocket, preferredSeat),
-          onMessage: (serverSocket, data) => entry.core.handleMessage(serverSocket, data),
-          onDisconnect: (serverSocket) => entry.core.disconnect(serverSocket),
-        });
+        return bindRoomSocket(
+          createPairedSocket({
+            onOpen: (serverSocket) => {
+              const seat = entry.core.connect(serverSocket, { preferredSeat, sessionToken });
+              if (seat) {
+                entry.seatSockets[seat] = { clientWs: createdClientWs, serverSocket };
+              }
+            },
+            onMessage: (serverSocket, data) => entry.core.handleMessage(serverSocket, data),
+            onDisconnect: (serverSocket) => entry.core.disconnect(serverSocket),
+          }),
+        );
       },
     });
 
@@ -199,7 +235,28 @@ function createInMemoryRoomServer(onMatchResult?: (result: MatchResult) => void)
     }
   };
 
-  return { makeClient, advanceRoomTicks, advanceSelectSeconds };
+  const advanceReconnectSeconds = (code: string, seconds: number) => {
+    const entry = rooms.get(code);
+    if (!entry) return;
+    for (let i = 0; i < seconds; i++) {
+      if (!entry.reconnectTick) break;
+      entry.reconnectTick();
+    }
+  };
+
+  const dropRoomSocket = (code: string, seat: 'left' | 'right') => {
+    const pair = rooms.get(code)?.seatSockets[seat];
+    if (!pair) return;
+    pair.clientWs.close(1006, 'Simulated network drop');
+  };
+
+  return {
+    makeClient,
+    advanceRoomTicks,
+    advanceSelectSeconds,
+    advanceReconnectSeconds,
+    dropRoomSocket,
+  };
 }
 
 describe('Online Room End-to-End Flow', () => {
@@ -851,5 +908,168 @@ describe('Online Room End-to-End Flow', () => {
       hostClient.disconnect();
       guestClient.disconnect();
     });
+  });
+
+  it('supports non-freezing Forfeit menu, 5s reconnect grace banner -> disconnect win, and mutual Rematch / Change Fighter / Opponent Left handshake', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+
+    render(<App onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Lock fighters to start bout 1
+    act(() => {
+      p1Client.lockFighter('01');
+      p2Client.lockFighter('05');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+    });
+
+    // Press Esc -> non-freezing Match Menu opens while server clock keeps ticking underneath!
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: /online match menu/i })).toBeInTheDocument();
+    expect(screen.getByText(/bout continues live/i)).toBeInTheDocument();
+
+    act(() => {
+      server.advanceRoomTicks('ABCD', 120); // 2 full seconds pass while menu is open
+    });
+    expect(screen.getByTestId('match-clock')).toHaveTextContent('0:58');
+
+    // Resume closes menu; re-open via P and confirm FORFEIT MATCH -> ends bout decisively
+    fireEvent.click(screen.getByRole('button', { name: /^resume$/i }));
+    expect(screen.queryByRole('dialog', { name: /online match menu/i })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(window, { code: 'KeyP', key: 'p' });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /forfeit match/i }));
+    });
+    expect(screen.getByText(/you forfeited — you lose/i)).toBeInTheDocument();
+
+    // Mutual REMATCH handshake: P1 clicks REMATCH -> WAITING FOR RIVAL... -> P2 agrees -> instant bout 2!
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /^rematch$/i }));
+    });
+    expect(screen.getByText(/waiting for rival/i)).toBeInTheDocument();
+
+    act(() => {
+      p2Client.sendPostMatchAction('rematch');
+    });
+    expect(screen.getByText(/ready — fight!/i)).toBeInTheDocument();
+
+    // End bout 2 -> P1 clicks CHANGE FIGHTER, P2 clicks REMATCH -> both return to 2P Character Select with 20s timer!
+    act(() => {
+      p2Client.forfeit();
+    });
+    expect(screen.getByText(/opponent forfeited — you win/i)).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /change fighter/i }));
+      p2Client.sendPostMatchAction('rematch');
+    });
+    expect(screen.getByTestId('select-countdown')).toHaveTextContent('20');
+
+    // Lock into bout 3, then P2 drops mid-bout -> 5s OPPONENT RECONNECTING... -> expires -> OPPONENT DISCONNECTED — YOU WIN + OPPONENT LEFT!
+    act(() => {
+      p1Client.lockFighter('03');
+      p2Client.lockFighter('04');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+      p2Client.disconnect();
+    });
+    expect(screen.getByTestId('reconnect-banner')).toHaveTextContent('OPPONENT RECONNECTING...');
+
+    act(() => {
+      server.advanceReconnectSeconds('ABCD', RECONNECT_GRACE_SECONDS);
+    });
+    expect(screen.getByText(/opponent disconnected — you win/i)).toBeInTheDocument();
+    expect(screen.getByText('OPPONENT LEFT')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /online lobby/i }));
+    expect(screen.getByRole('button', { name: /create room/i })).toBeInTheDocument();
+  });
+
+  it('recovers seamlessly when rival or local player drops and auto-reconnects within 5s, and handles post-match leave / OPPONENT LEFT', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+
+    render(<App onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    act(() => {
+      p1Client.lockFighter('01');
+      p2Client.lockFighter('05');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+    });
+
+    // 1) Rival (P2) suffers an unexpected 1006 drop -> banner shows OPPONENT RECONNECTING... -> P2 auto-reconnects with token!
+    act(() => {
+      server.dropRoomSocket('ABCD', 'right');
+    });
+    expect(screen.getByTestId('reconnect-banner')).toHaveTextContent('OPPONENT RECONNECTING...');
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('reconnect-banner')).not.toBeInTheDocument();
+
+    // 2) Local player (P1) suffers a 1006 drop -> auto-reconnects with token -> predictor resets cleanly & movement works!
+    act(() => {
+      server.dropRoomSocket('ABCD', 'left');
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('RECONNECTING...');
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('RECONNECTING...')).not.toBeInTheDocument();
+
+    const xAfterReconnect = p1Client.getState().matchState!.left.x;
+    act(() => {
+      fireEvent.keyDown(window, { code: 'ArrowRight', key: 'ArrowRight' });
+      vi.advanceTimersByTime(50);
+      server.advanceRoomTicks('ABCD', 6);
+      fireEvent.keyUp(window, { code: 'ArrowRight', key: 'ArrowRight' });
+    });
+    expect(p1Client.getState().matchState!.left.x).toBeGreaterThan(xAfterReconnect);
+
+    // 3) End bout, P2 leaves via MAIN SCREEN (post_match_action: 'leave') -> P1 sees OPPONENT LEFT and exits cleanly
+    act(() => {
+      p2Client.forfeit();
+    });
+    expect(screen.getByText(/opponent forfeited — you win/i)).toBeInTheDocument();
+    expect(screen.queryByText('OPPONENT LEFT')).not.toBeInTheDocument();
+
+    act(() => {
+      p2Client.sendPostMatchAction('leave');
+    });
+    expect(screen.getByText('OPPONENT LEFT')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^rematch$/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
+    expect(screen.getByRole('menuitem', { name: /online fight/i })).toBeInTheDocument();
   });
 });

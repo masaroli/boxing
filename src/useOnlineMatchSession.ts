@@ -74,8 +74,14 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
   // Subscribe to online room state, reconcile incoming snapshots cleanly, and buffer discrete events
   useEffect(() => {
     const applyState = (next: OnlineSessionState) => {
-      const prevPhase = sessionRef.current.phase;
+      const prev = sessionRef.current;
+      const prevPhase = prev.phase;
+      const localSeat = next.seat ?? 'left';
+      const seqRegressed =
+        next.lastProcessedSeq[localSeat] < prev.lastProcessedSeq[localSeat];
+      const finishedLocalReconnect = prev.isLocalReconnecting && !next.isLocalReconnecting;
       sessionRef.current = next;
+
       if (prevPhase !== 'playing' && next.phase === 'playing') {
         effectsRef.current = EMPTY_RING_EFFECTS;
         predictor.reset();
@@ -85,11 +91,15 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
         hitStopSnapshotRef.current = null;
         accumulatorRef.current = 0;
         touchRef.current?.reset();
+      } else if (finishedLocalReconnect || seqRegressed) {
+        // Clear pre-disconnect pending predictions when server/client seq resets on mid-bout reconnect
+        predictor.reset();
+        lastReconciledTickRef.current = -1;
+        touchRef.current?.reset();
       }
       setSessionState(next);
 
       if (next.matchState) {
-        const localSeat = next.seat ?? 'left';
         if (next.matchState.tick !== lastReconciledTickRef.current) {
           lastReconciledTickRef.current = next.matchState.tick;
           predictor.reconcileSnapshot(
@@ -148,6 +158,7 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
       const isLiveConnected =
         currentSession.connectionStatus === 'connected' &&
         currentSession.phase === 'playing' &&
+        currentSession.reconnectingSeat === null &&
         currentMatch?.status === 'playing';
 
       accumulatorRef.current += deltaMs;
