@@ -195,6 +195,11 @@ export class BoxingRoomCore {
         break;
       }
 
+      case 'ping': {
+        this.safeSend(socket, { type: 'pong', sentAt: parsed.sentAt });
+        break;
+      }
+
       case 'input': {
         if (parsed.seq <= slot.lastReceivedSeq) {
           return;

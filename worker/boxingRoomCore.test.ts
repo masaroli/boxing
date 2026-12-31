@@ -396,4 +396,19 @@ describe('BoxingRoomCore', () => {
     expect(p1.sent[0]).toMatchObject({ type: 'welcome', seat: 'left' });
     expect(isSelectTimerRunning()).toBe(true);
   });
+
+  it('echoes ping frames back as pong only to the requesting seat', () => {
+    const { room } = createRoomWithClock();
+    room.init('PING');
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    room.connect(p1);
+    room.connect(p2);
+
+    const p2CountBefore = p2.sent.length;
+    room.handleMessage(p1, serializeMessage({ type: 'ping', sentAt: 98765 }));
+
+    expect(p1.sent[p1.sent.length - 1]).toEqual({ type: 'pong', sentAt: 98765 });
+    expect(p2.sent).toHaveLength(p2CountBefore);
+  });
 });

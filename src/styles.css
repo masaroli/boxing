@@ -1090,3 +1090,51 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Ticket 05: Canonical Online HUD YOU badge and subtle ping readout */
+.hud-name-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.hud-name-row--right {
+  justify-content: flex-end;
+}
+
+.hud-you-badge {
+  font-size: 0.56rem;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  line-height: 1;
+  padding: 0.14rem 0.28rem;
+  border-radius: 3px;
+  background: #fde047;
+  color: #071929;
+  border: 1px solid #071929;
+}
+
+.hud-ping {
+  font-size: 0.62rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  padding: 0.18rem 0.32rem;
+  border-radius: 3px;
+  background: rgba(7, 25, 41, 0.52);
+  color: #e2e8f0;
+  border: 1px solid rgba(7, 25, 41, 0.7);
+}
+
+.hud-ping--good {
+  color: #86efac;
+}
+
+.hud-ping--warn {
+  color: #fde047;
+}
+
+.hud-ping--high {
+  color: #fca5a5;
+}

@@ -129,14 +129,29 @@ export function OnlineRingScreen({
   const viewerSeat = sessionState.seat ?? 'left';
   const leftHudName = resolveDisplayNickname(sessionState.seats.left.nickname, 'left');
   const rightHudName = resolveDisplayNickname(sessionState.seats.right.nickname, 'right');
+  const pingTier =
+    sessionState.pingMs === null
+      ? ''
+      : sessionState.pingMs < 80
+        ? ' hud-ping--good'
+        : sessionState.pingMs <= 150
+          ? ' hud-ping--warn'
+          : ' hud-ping--high';
 
   return (
     <section className={`ring-screen${touchEnabled ? ' ring-screen--touch' : ''}`}>
       <header className="ring-hud">
         <div className="hud-side">
-          <span className="hud-tag hud-tag--p1 hud-tag--name" data-testid="hud-name-left">
-            {leftHudName}
-          </span>
+          <div className="hud-name-row">
+            <span className="hud-tag hud-tag--p1 hud-tag--name" data-testid="hud-name-left">
+              {leftHudName}
+            </span>
+            {viewerSeat === 'left' && (
+              <span className="hud-you-badge" data-testid="hud-you-badge">
+                YOU
+              </span>
+            )}
+          </div>
           <strong className="hud-score-num" data-testid="score-left">
             {String(hud.leftScore).padStart(2, '0')}
           </strong>
@@ -147,6 +162,15 @@ export function OnlineRingScreen({
             {formatClock(hud.displaySeconds)}
           </div>
           <div className="hud-mini-actions">
+            {sessionState.pingMs !== null && (
+              <span
+                className={`hud-ping${pingTier}`}
+                data-testid="hud-ping"
+                aria-label={`Ping ${sessionState.pingMs} milliseconds`}
+              >
+                {sessionState.pingMs}ms
+              </span>
+            )}
             <button
               type="button"
               className="hud-icon-btn hud-icon-btn--sound"
@@ -164,9 +188,16 @@ export function OnlineRingScreen({
         </div>
 
         <div className="hud-side hud-side--right">
-          <span className="hud-tag hud-tag--cpu hud-tag--name" data-testid="hud-name-right">
-            {rightHudName}
-          </span>
+          <div className="hud-name-row hud-name-row--right">
+            {viewerSeat === 'right' && (
+              <span className="hud-you-badge" data-testid="hud-you-badge">
+                YOU
+              </span>
+            )}
+            <span className="hud-tag hud-tag--cpu hud-tag--name" data-testid="hud-name-right">
+              {rightHudName}
+            </span>
+          </div>
           <strong className="hud-score-num" data-testid="score-right">
             {String(hud.rightScore).padStart(2, '0')}
           </strong>

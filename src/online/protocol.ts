@@ -96,6 +96,10 @@ export type ClientMessage =
   | {
       readonly type: 'select_lock';
       readonly skinId: string;
+    }
+  | {
+      readonly type: 'ping';
+      readonly sentAt: number;
     };
 
 export type QueueClientMessage = {
@@ -158,6 +162,10 @@ export type ServerMessage =
       readonly type: 'error';
       readonly code: RoomErrorCode;
       readonly message: string;
+    }
+  | {
+      readonly type: 'pong';
+      readonly sentAt: number;
     };
 
 export function isValidSkinId(value: unknown): value is SkinId {
@@ -253,6 +261,10 @@ function isAxis(value: unknown): value is AxisInput {
 
 function isNonNegativeInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
 function isFighterSide(value: unknown): value is FighterSide {
@@ -384,6 +396,12 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       }
       return null;
 
+    case 'ping':
+      if (isNonNegativeFiniteNumber(parsed.sentAt)) {
+        return { type: 'ping', sentAt: parsed.sentAt };
+      }
+      return null;
+
     default:
       return null;
   }
@@ -482,6 +500,12 @@ export function parseServerMessage(raw: string): ServerMessage | null {
           code: parsed.code,
           message: parsed.message,
         };
+      }
+      return null;
+
+    case 'pong':
+      if (isNonNegativeFiniteNumber(parsed.sentAt)) {
+        return { type: 'pong', sentAt: parsed.sentAt };
       }
       return null;
 
