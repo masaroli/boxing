@@ -45,6 +45,11 @@ export interface OnlineSessionState {
   readonly errorMessage: string | null;
 }
 
+export interface SendInputOptions {
+  /** When true (fixed 60 Hz gameplay loop), transmits a fresh seq each tick while moving for 1-to-1 prediction acks. */
+  readonly allowMovementTick?: boolean;
+}
+
 export interface OnlineClient {
   getState(): OnlineSessionState;
   subscribe(listener: (state: OnlineSessionState) => void): () => void;
@@ -56,7 +61,7 @@ export interface OnlineClient {
   cancelQuickmatch(): void;
   createRoom(): Promise<string | null>;
   joinRoom(code: string): Promise<void>;
-  sendInput(input: PlayerInput): number;
+  sendInput(input: PlayerInput, options?: SendInputOptions): number | null;
   disconnect(): void;
 }
 
@@ -86,7 +91,6 @@ export interface WebSocketOnlineClientDeps {
 
 const WS_OPEN = 1;
 const DEFAULT_PING_INTERVAL_MS = 2000;
-const INPUT_MOVEMENT_KEEPALIVE_MS = 33;
 const EMPTY_PROCESSED_SEQS: ProcessedInputSeqs = { left: 0, right: 0 };
 
 export const INITIAL_ONLINE_SESSION_STATE: OnlineSessionState = {
@@ -152,7 +156,6 @@ export function createWebSocketOnlineClient(
   let connectionGeneration = 0;
   let seq = 0;
   let lastSentInput: PlayerInput | null = null;
-  let lastInputSentAtMs = -Infinity;
   let lastDispatchedTick = -1;
   let matchEndDispatched = false;
 
@@ -246,7 +249,6 @@ export function createWebSocketOnlineClient(
     teardownAllSockets(nextQuickmatchStatus === 'idle');
     seq = 0;
     lastSentInput = null;
-    lastInputSentAtMs = -Infinity;
     lastDispatchedTick = -1;
     matchEndDispatched = false;
 
@@ -564,18 +566,16 @@ export function createWebSocketOnlineClient(
       connectToRoom(code);
     },
 
-    sendInput(input: PlayerInput): number {
+    sendInput(input: PlayerInput, options?: SendInputOptions): number | null {
       if (!socket || socket.readyState !== WS_OPEN || state.phase !== 'playing') {
-        return seq;
+        return null;
       }
-      const now = nowFn();
       const isMoving = input.moveX !== 0 || input.moveY !== 0;
-      const keepaliveDue = isMoving && now - lastInputSentAtMs >= INPUT_MOVEMENT_KEEPALIVE_MS;
-      if (isSameInput(lastSentInput, input) && !keepaliveDue) {
-        return seq;
+      const forceMovementTick = Boolean(options?.allowMovementTick && isMoving);
+      if (isSameInput(lastSentInput, input) && !forceMovementTick) {
+        return null;
       }
       lastSentInput = { moveX: input.moveX, moveY: input.moveY, punch: input.punch };
-      lastInputSentAtMs = now;
       seq += 1;
       socket.send(serializeMessage({ type: 'input', seq, input: lastSentInput }));
       return seq;
@@ -586,7 +586,6 @@ export function createWebSocketOnlineClient(
       teardownAllSockets(true);
       seq = 0;
       lastSentInput = null;
-      lastInputSentAtMs = -Infinity;
       lastDispatchedTick = -1;
       matchEndDispatched = false;
       updateState(INITIAL_ONLINE_SESSION_STATE);

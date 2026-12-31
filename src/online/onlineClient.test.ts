@@ -305,6 +305,7 @@ describe('createWebSocketOnlineClient', () => {
     expect(client.getState().phase).toBe('selecting');
     expect(client.getState().selectSecondsRemaining).toBe(20);
     expect(client.getState().seats.left.nickname).toBe('MAC');
+    client.disconnect();
   });
 
   it('sends nickname on room open and transmits select_cursor and select_lock during selecting phase', async () => {

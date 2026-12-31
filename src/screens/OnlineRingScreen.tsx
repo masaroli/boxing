@@ -190,7 +190,7 @@ export function OnlineRingScreen({
         <div className="hud-side hud-side--right">
           <div className="hud-name-row hud-name-row--right">
             {viewerSeat === 'right' && (
-              <span className="hud-you-badge hud-you-badge--p2" data-testid="hud-you-badge">
+              <span className="hud-you-badge" data-testid="hud-you-badge">
                 YOU
               </span>
             )}

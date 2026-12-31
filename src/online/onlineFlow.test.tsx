@@ -741,13 +741,49 @@ describe('Online Room End-to-End Flow', () => {
     fireEvent.click(rustyTile);
     expect(p1Client.getState().seats.left.lockedSkinId).toBe('03');
 
-    // Lock rival too -> online ring renders mobile VirtualJoystick & TouchPunchButton and forwards touch punch!
+    // Lock rival too -> online ring renders mobile VirtualJoystick & TouchPunchButton and forwards touch movement + punch!
     act(() => {
       p2Client.lockFighter('05');
       server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
     });
-    expect(screen.getByRole('button', { name: /punch/i })).toBeInTheDocument();
-    expect(screen.getByRole('application', { name: /8-way movement joystick/i })).toBeInTheDocument();
+    const punchBtn = screen.getByRole('button', { name: /punch/i });
+    const stick = screen.getByRole('application', { name: /8-way movement joystick/i });
+    expect(punchBtn).toBeInTheDocument();
+    expect(stick).toBeInTheDocument();
+
+    // Drag virtual joystick right and tap PUNCH button -> verify server receives touch movement and punch!
+    vi.spyOn(stick, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 100,
+      height: 100,
+      right: 100,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const startX = p1Client.getState().matchState!.left.x;
+    const dispatchPointer = (
+      target: Element,
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      pointerId: number,
+      clientX = 0,
+      clientY = 0,
+    ) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+      Object.defineProperty(ev, 'pointerId', { value: pointerId });
+      fireEvent(target, ev);
+    };
+
+    act(() => {
+      dispatchPointer(stick, 'pointerdown', 1, 90, 50);
+      dispatchPointer(punchBtn, 'pointerdown', 2, 10, 10);
+      vi.advanceTimersByTime(50);
+      server.advanceRoomTicks('ABCD', 6);
+    });
+    expect(p1Client.getState().matchState!.left.x).toBeGreaterThan(startX);
+    expect(p1Client.getState().matchState!.left.punch).not.toBeNull();
 
     act(() => {
       p1Client.disconnect();
@@ -759,42 +795,56 @@ describe('Online Room End-to-End Flow', () => {
     const server = createInMemoryRoomServer();
     const hostClient = server.makeClient();
     const guestClient = server.makeClient();
-    hostClient.setNickname('HOST1');
-    guestClient.setNickname('GUEST2');
 
-    // Host creates room ABCD
-    await act(async () => {
-      await hostClient.createRoom();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    // Guest has saved nickname GUEST2 and opens shared invite link /?room=ABCD
+    // Render App from Host (P1 / left corner) perspective first
     window.localStorage.setItem(
       PREFERENCES_STORAGE_KEY,
-      JSON.stringify({ nickname: 'GUEST2' }),
+      JSON.stringify({ nickname: 'HOST1' }),
     );
-    window.history.replaceState(null, '', '/?room=ABCD');
-    render(<App onlineClient={guestClient} />);
+    const { unmount } = render(<App onlineClient={hostClient} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      guestClient.setNickname('GUEST2');
+      await guestClient.joinRoom('ABCD');
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    // Lock both fighters -> Guest enters canonical ring view (HOST1 left, GUEST2 right + YOU badge on right!)
     act(() => {
       hostClient.lockFighter('01');
       guestClient.lockFighter('05');
     });
 
+    // Verify Host (P1) sees canonical left/right names, YOU badge on LEFT side, and live ping readout
     expect(screen.getByTestId('hud-name-left')).toHaveTextContent('HOST1');
     expect(screen.getByTestId('hud-name-right')).toHaveTextContent('GUEST2');
-    const youBadge = screen.getByTestId('hud-you-badge');
-    expect(youBadge).toHaveTextContent('YOU');
-    // YOU badge lives in the right HUD side for Guest (P2)
-    expect(youBadge.closest('.hud-side--right')).not.toBeNull();
-    // Live ping readout displays in ms
+    const hostYouBadge = screen.getByTestId('hud-you-badge');
+    expect(hostYouBadge).toHaveTextContent('YOU');
+    expect(hostYouBadge.closest('.hud-side--right')).toBeNull();
+    expect(screen.getByTestId('hud-ping')).toHaveTextContent(/^\d+ms$/);
+
+    unmount();
+
+    // Now render App from Guest (P2 / right corner) perspective on the exact same live match!
+    window.localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ nickname: 'GUEST2' }),
+    );
+    render(<App onlineClient={guestClient} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    // Verify Guest (P2) sees canonical left/right names, YOU badge on RIGHT side, and live ping readout
+    expect(screen.getByTestId('hud-name-left')).toHaveTextContent('HOST1');
+    expect(screen.getByTestId('hud-name-right')).toHaveTextContent('GUEST2');
+    const guestYouBadge = screen.getByTestId('hud-you-badge');
+    expect(guestYouBadge).toHaveTextContent('YOU');
+    expect(guestYouBadge.closest('.hud-side--right')).not.toBeNull();
     expect(screen.getByTestId('hud-ping')).toHaveTextContent(/^\d+ms$/);
 
     act(() => {

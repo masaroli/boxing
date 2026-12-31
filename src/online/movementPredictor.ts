@@ -20,12 +20,20 @@ interface PendingMove {
 }
 
 export interface MovementPredictor {
-  recordLocalTick(seq: number, input: PlayerInput): void;
-  resolveVisualState(
+  /** Reconcile against a freshly arrived authoritative server snapshot (measures true error before next local tick). */
+  reconcileSnapshot(
     authoritative: MatchState,
     seat: FighterSide,
     lastProcessedSeq: number,
   ): MatchState;
+  /** Advance one fixed 60 Hz local tick (records new sequenced movement if any and decays smoothing once per tick). */
+  stepLocalTick(
+    sentSeq: number | null,
+    input: PlayerInput,
+    seat: FighterSide,
+  ): MatchState | null;
+  /** Pure read of the latest predicted/reconciled state for rendering (never mutates state). */
+  getVisualState(fallback: MatchState): MatchState;
   reset(): void;
 }
 
@@ -33,14 +41,52 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+function canPredictLocalMovement(state: MatchState, seat: FighterSide): boolean {
+  const local = state[seat];
+  return (
+    state.status === 'playing' &&
+    state.readyTicksRemaining === 0 &&
+    local.hitStunTicks === 0 &&
+    local.knockback === null
+  );
+}
+
+function replayPendingMoves(
+  authoritative: MatchState,
+  seat: FighterSide,
+  pending: readonly PendingMove[],
+): { readonly x: number; readonly y: number; readonly facing: MatchState['left']['facing'] } {
+  let simState: MatchState = {
+    ...authoritative,
+    left: { ...authoritative.left, punch: null },
+    right: { ...authoritative.right, punch: null },
+  };
+
+  for (const entry of pending) {
+    const moveInput: PlayerInput = {
+      moveX: entry.moveX,
+      moveY: entry.moveY,
+      punch: false,
+    };
+    simState =
+      seat === 'left'
+        ? stepMatch(simState, moveInput, IDLE_INPUT).state
+        : stepMatch(simState, IDLE_INPUT, moveInput).state;
+  }
+
+  const resolved = simState[seat];
+  return { x: resolved.x, y: resolved.y, facing: resolved.facing };
+}
+
 /**
  * Light client-side movement prediction & reconciliation for the local fighter only.
- * Always defers combat authority (punches, blocks, hit-stun, knockback, scores, streaks, outcomes)
- * and rival state strictly to authoritative server snapshots.
+ * Separates snapshot reconciliation, fixed-60Hz local stepping, and pure visual reads
+ * so normal error-free movement has zero backward pull and smoothing is refresh-rate independent.
  */
 export function createMovementPredictor(): MovementPredictor {
   let pending: PendingMove[] = [];
-  let lastAuthoritativeTick = -1;
+  let lastAuthoritative: MatchState | null = null;
+  let cachedVisual: MatchState | null = null;
   let lastVisualPos: { x: number; y: number } | null = null;
   let correctionOffset = { x: 0, y: 0 };
 
@@ -48,77 +94,107 @@ export function createMovementPredictor(): MovementPredictor {
     correctionOffset = { x: 0, y: 0 };
   };
 
-  return {
-    recordLocalTick(seq: number, input: PlayerInput): void {
-      if (seq <= 0) return;
-      pending.push({ seq, moveX: input.moveX, moveY: input.moveY });
-      if (pending.length > MAX_PREDICTED_TICKS) {
-        pending = pending.slice(pending.length - MAX_PREDICTED_TICKS);
-      }
-    },
+  const buildVisual = (authoritative: MatchState, seat: FighterSide): MatchState => {
+    if (!canPredictLocalMovement(authoritative, seat)) {
+      pending = [];
+      clearSmoothing();
+      lastVisualPos = { x: authoritative[seat].x, y: authoritative[seat].y };
+      cachedVisual = authoritative;
+      return authoritative;
+    }
 
-    resolveVisualState(
+    const reconciled = replayPendingMoves(authoritative, seat, pending);
+    const visualX = clamp(
+      reconciled.x + correctionOffset.x,
+      PLAYABLE_BOUNDS.minX,
+      PLAYABLE_BOUNDS.maxX,
+    );
+    const visualY = clamp(
+      reconciled.y + correctionOffset.y,
+      PLAYABLE_BOUNDS.minY,
+      PLAYABLE_BOUNDS.maxY,
+    );
+    lastVisualPos = { x: visualX, y: visualY };
+
+    const localAuth = authoritative[seat];
+    if (
+      visualX === localAuth.x &&
+      visualY === localAuth.y &&
+      reconciled.facing === localAuth.facing
+    ) {
+      cachedVisual = authoritative;
+      return authoritative;
+    }
+
+    cachedVisual = {
+      ...authoritative,
+      [seat]: {
+        ...localAuth,
+        x: visualX,
+        y: visualY,
+        facing: reconciled.facing,
+      },
+    };
+    return cachedVisual;
+  };
+
+  return {
+    reconcileSnapshot(
       authoritative: MatchState,
       seat: FighterSide,
       lastProcessedSeq: number,
     ): MatchState {
-      // Discard inputs already acknowledged by the server
+      lastAuthoritative = authoritative;
+
       if (pending.length > 0) {
         pending = pending.filter((entry) => entry.seq > lastProcessedSeq);
       }
 
-      const localAuth = authoritative[seat];
-      const canPredict =
-        authoritative.status === 'playing' &&
-        authoritative.readyTicksRemaining === 0 &&
-        localAuth.hitStunTicks === 0 &&
-        localAuth.knockback === null;
-
-      if (!canPredict) {
-        pending = [];
-        clearSmoothing();
-        lastAuthoritativeTick = authoritative.tick;
-        lastVisualPos = { x: localAuth.x, y: localAuth.y };
-        return authoritative;
+      if (!canPredictLocalMovement(authoritative, seat)) {
+        return buildVisual(authoritative, seat);
       }
 
-      // Replay unacknowledged local movement ticks on a punch-stripped copy so combat never fires locally
-      let simState: MatchState = {
-        ...authoritative,
-        left: { ...authoritative.left, punch: null },
-        right: { ...authoritative.right, punch: null },
-      };
+      const reconciled = replayPendingMoves(authoritative, seat, pending);
 
-      for (const entry of pending) {
-        const moveInput: PlayerInput = {
-          moveX: entry.moveX,
-          moveY: entry.moveY,
-          punch: false,
-        };
-        simState =
-          seat === 'left'
-            ? stepMatch(simState, moveInput, IDLE_INPUT).state
-            : stepMatch(simState, IDLE_INPUT, moveInput).state;
+      if (lastVisualPos !== null) {
+        const dx = lastVisualPos.x - reconciled.x;
+        const dy = lastVisualPos.y - reconciled.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > SMOOTH_EPSILON_PX && dist <= SMOOTH_SNAP_THRESHOLD_PX) {
+          correctionOffset = {
+            x: dx * SMOOTH_DECAY_FACTOR,
+            y: dy * SMOOTH_DECAY_FACTOR,
+          };
+        } else {
+          clearSmoothing();
+        }
       }
 
-      const reconciled = simState[seat];
+      return buildVisual(authoritative, seat);
+    },
 
-      if (authoritative.tick !== lastAuthoritativeTick) {
-        if (lastVisualPos !== null) {
-          const dx = lastVisualPos.x - reconciled.x;
-          const dy = lastVisualPos.y - reconciled.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > SMOOTH_EPSILON_PX && dist <= SMOOTH_SNAP_THRESHOLD_PX) {
-            correctionOffset = {
-              x: dx * SMOOTH_DECAY_FACTOR,
-              y: dy * SMOOTH_DECAY_FACTOR,
-            };
-          } else {
-            clearSmoothing();
+    stepLocalTick(
+      sentSeq: number | null,
+      input: PlayerInput,
+      seat: FighterSide,
+    ): MatchState | null {
+      if (!lastAuthoritative) return null;
+
+      if (!canPredictLocalMovement(lastAuthoritative, seat)) {
+        return buildVisual(lastAuthoritative, seat);
+      }
+
+      if (sentSeq !== null && sentSeq > 0 && (input.moveX !== 0 || input.moveY !== 0)) {
+        const lastEntry = pending[pending.length - 1];
+        if (!lastEntry || sentSeq > lastEntry.seq) {
+          pending.push({ seq: sentSeq, moveX: input.moveX, moveY: input.moveY });
+          if (pending.length > MAX_PREDICTED_TICKS) {
+            pending = pending.slice(pending.length - MAX_PREDICTED_TICKS);
           }
         }
-        lastAuthoritativeTick = authoritative.tick;
-      } else if (correctionOffset.x !== 0 || correctionOffset.y !== 0) {
+      }
+
+      if (correctionOffset.x !== 0 || correctionOffset.y !== 0) {
         const nx = correctionOffset.x * SMOOTH_DECAY_FACTOR;
         const ny = correctionOffset.y * SMOOTH_DECAY_FACTOR;
         if (Math.hypot(nx, ny) < SMOOTH_EPSILON_PX) {
@@ -128,40 +204,17 @@ export function createMovementPredictor(): MovementPredictor {
         }
       }
 
-      const visualX = clamp(
-        reconciled.x + correctionOffset.x,
-        PLAYABLE_BOUNDS.minX,
-        PLAYABLE_BOUNDS.maxX,
-      );
-      const visualY = clamp(
-        reconciled.y + correctionOffset.y,
-        PLAYABLE_BOUNDS.minY,
-        PLAYABLE_BOUNDS.maxY,
-      );
-      lastVisualPos = { x: visualX, y: visualY };
+      return buildVisual(lastAuthoritative, seat);
+    },
 
-      if (
-        visualX === localAuth.x &&
-        visualY === localAuth.y &&
-        reconciled.facing === localAuth.facing
-      ) {
-        return authoritative;
-      }
-
-      return {
-        ...authoritative,
-        [seat]: {
-          ...localAuth,
-          x: visualX,
-          y: visualY,
-          facing: reconciled.facing,
-        },
-      };
+    getVisualState(fallback: MatchState): MatchState {
+      return cachedVisual ?? fallback;
     },
 
     reset(): void {
       pending = [];
-      lastAuthoritativeTick = -1;
+      lastAuthoritative = null;
+      cachedVisual = null;
       lastVisualPos = null;
       clearSmoothing();
     },

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ROSTER, type BoxerCosmetic } from './art/skins';
-import { TICK_RATE, type MatchEvent, type MatchState } from './engine/matchEngine';
+import { IDLE_INPUT, TICK_RATE, type MatchEvent, type MatchState } from './engine/matchEngine';
 import { createKeyboardController } from './input/keyboardInput';
 import { combinePlayerInputs, type TouchController } from './input/touchInput';
 import {
@@ -38,6 +38,7 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
     const initial = onlineClient.getState().matchState;
     return initial ? toHudSnapshot(initial, EMPTY_RING_EFFECTS) : EMPTY_HUD_SNAPSHOT;
   });
+  const [predictor] = useState(() => createMovementPredictor());
 
   const sessionRef = useRef<OnlineSessionState>(sessionState);
   sessionRef.current = sessionState;
@@ -49,9 +50,9 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
   onMatchEventsRef.current = onMatchEvents;
 
   const effectsRef = useRef<RingEffectsState>(EMPTY_RING_EFFECTS);
-  const predictorRef = useRef(createMovementPredictor());
   const pendingEventsRef = useRef<MatchEvent[]>([]);
   const lastWalkTickRef = useRef<number>(-1);
+  const lastReconciledTickRef = useRef<number>(-1);
   const hitStopSnapshotRef = useRef<MatchState | null>(null);
   const accumulatorRef = useRef(0);
   const lastHudRef = useRef<HudSnapshot>(hud);
@@ -70,16 +71,17 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
     }
   };
 
-  // Subscribe to online room state and buffer discrete authoritative match events
+  // Subscribe to online room state, reconcile incoming snapshots cleanly, and buffer discrete events
   useEffect(() => {
     const applyState = (next: OnlineSessionState) => {
       const prevPhase = sessionRef.current.phase;
       sessionRef.current = next;
       if (prevPhase !== 'playing' && next.phase === 'playing') {
         effectsRef.current = EMPTY_RING_EFFECTS;
-        predictorRef.current.reset();
+        predictor.reset();
         pendingEventsRef.current = [];
         lastWalkTickRef.current = -1;
+        lastReconciledTickRef.current = -1;
         hitStopSnapshotRef.current = null;
         accumulatorRef.current = 0;
         touchRef.current?.reset();
@@ -87,6 +89,15 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
       setSessionState(next);
 
       if (next.matchState) {
+        const localSeat = next.seat ?? 'left';
+        if (next.matchState.tick !== lastReconciledTickRef.current) {
+          lastReconciledTickRef.current = next.matchState.tick;
+          predictor.reconcileSnapshot(
+            next.matchState,
+            localSeat,
+            next.lastProcessedSeq[localSeat],
+          );
+        }
         const hasPendingKo = pendingEventsRef.current.some(
           (e) => e.type === 'match-ended' && e.outcome.reason === 'ko',
         );
@@ -103,16 +114,15 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
     });
 
     const unsubscribeState = onlineClient.subscribe(applyState);
-    // Sync immediately in case client state transitioned between initial render and effect mount
     applyState(onlineClient.getState());
 
     return () => {
       unsubscribeState();
       unsubscribeEvents();
     };
-  }, [onlineClient]);
+  }, [onlineClient, predictor]);
 
-  // Attach gameplay keyboard controller + 60 Hz VFX/presentation loop ONLY while in the ring
+  // Attach gameplay keyboard controller + 60 Hz fixed-step prediction/VFX loop ONLY while in the ring
   useEffect(() => {
     if (!isInRing) {
       return;
@@ -135,18 +145,28 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
       const currentSession = sessionRef.current;
       const currentMatch = currentSession.matchState;
       const localSeat = currentSession.seat ?? 'left';
+      const isLiveConnected =
+        currentSession.connectionStatus === 'connected' &&
+        currentSession.phase === 'playing' &&
+        currentMatch?.status === 'playing';
 
       accumulatorRef.current += deltaMs;
       while (accumulatorRef.current >= FIXED_STEP_MS) {
-        if (currentSession.phase === 'playing' && currentMatch?.status === 'playing') {
+        let sentSeq: number | null = null;
+        let sampledInput = IDLE_INPUT;
+
+        if (isLiveConnected && currentMatch) {
           const kbInput = keyboard.readInput();
           const touchInput = touchRef.current?.readInput();
-          const combined = touchInput ? combinePlayerInputs(kbInput, touchInput) : kbInput;
-          const sentSeq = onlineClient.sendInput(combined);
-          if (currentMatch.readyTicksRemaining === 0) {
-            predictorRef.current.recordLocalTick(sentSeq, combined);
-          }
+          sampledInput = touchInput ? combinePlayerInputs(kbInput, touchInput) : kbInput;
+          sentSeq = onlineClient.sendInput(sampledInput, {
+            allowMovementTick: currentMatch.readyTicksRemaining === 0,
+          });
         }
+
+        const steppedVisual = currentMatch
+          ? predictor.stepLocalTick(sentSeq, sampledInput, localSeat) ?? currentMatch
+          : null;
 
         const prevHitStop = effectsRef.current.hitStopTicks;
         const prevWalk = effectsRef.current.walk;
@@ -154,14 +174,6 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
         if (batch.length > 0) {
           pendingEventsRef.current = [];
         }
-
-        const predictedForWalk = currentMatch
-          ? predictorRef.current.resolveVisualState(
-              currentMatch,
-              localSeat,
-              currentSession.lastProcessedSeq[localSeat],
-            )
-          : null;
 
         const hasFreshRivalPosition =
           currentMatch !== null && currentMatch.tick !== lastWalkTickRef.current;
@@ -172,14 +184,13 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
         const stepped = stepRingEffects(
           effectsRef.current,
           batch,
-          predictedForWalk
+          steppedVisual
             ? {
-                left: { x: predictedForWalk.left.x, y: predictedForWalk.left.y },
-                right: { x: predictedForWalk.right.x, y: predictedForWalk.right.y },
+                left: { x: steppedVisual.left.x, y: steppedVisual.left.y },
+                right: { x: steppedVisual.right.x, y: steppedVisual.right.y },
               }
             : undefined,
         );
-        // Preserve rival's walk visual between 30 Hz snapshots while updating local predicted walk every 60 Hz tick
         const rivalSeat = localSeat === 'left' ? 'right' : 'left';
         effectsRef.current =
           !hasFreshRivalPosition && currentMatch !== null
@@ -210,11 +221,7 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
           const visualState =
             effectsRef.current.hitStopTicks > 0 && hitStopSnapshotRef.current !== null
               ? hitStopSnapshotRef.current
-              : predictorRef.current.resolveVisualState(
-                  currentMatch,
-                  localSeat,
-                  currentSession.lastProcessedSeq[localSeat],
-                );
+              : predictor.getVisualState(currentMatch);
           renderMatchRing(ctx, visualState, effectsRef.current, getSkins(currentSession));
         }
 
@@ -230,7 +237,7 @@ export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
       window.cancelAnimationFrame(rafId);
       keyboard.dispose();
     };
-  }, [isInRing, onlineClient]);
+  }, [isInRing, onlineClient, predictor]);
 
   return {
     canvasRef,
