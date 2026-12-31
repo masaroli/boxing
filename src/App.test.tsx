@@ -52,7 +52,7 @@ function navigateToRing(options?: { difficulty?: 'easy' | 'normal' | 'hard' }) {
     fireEvent.click(screen.getByRole('menuitem', { name: /back/i }));
   }
 
-  fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+  fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
 
   // Screen 2: lock default P1, then lock contrasting CPU, then launch Ring
   fireEvent.click(screen.getByRole('button', { name: /lock p1 fighter/i }));
@@ -81,7 +81,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     // Unlock via Enter key
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(screen.getByRole('button', { name: /mute sound/i })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /select character/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /1p vs cpu/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /options/i })).toBeInTheDocument();
 
     // Enter Options, toggle Audio OFF, cycle Difficulty to HARD
@@ -111,7 +111,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     const { unmount } = render(<App />);
 
     fireEvent.click(screen.getByRole('button', { name: /press start/i }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
 
     // All 6 predefined boxers are visible
     for (const name of ['BUZZSAW', 'RED SPIKE', 'RUSTY', 'SLICK', 'VIPER', 'RONIN']) {
@@ -138,7 +138,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     unmount();
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /press start/i }));
-    fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
     expect(screen.getByRole('option', { name: /red spike/i })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -220,7 +220,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     });
     expect(screen.getByRole('status')).toHaveTextContent(/YOU LOSE/i);
     fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
-    expect(screen.getByRole('menuitem', { name: /select character/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /1p vs cpu/i })).toBeInTheDocument();
   });
 
   it('lets the player fight back with WASD, Arrow keys, and Space/J/Enter against Easy AI after READY — FIGHT!', () => {
@@ -273,7 +273,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     expect(audioA.engine.setMuted).toHaveBeenLastCalledWith(false);
 
     // Skipping to Screen 2 immediately stops the intro soundtrack
-    fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
     expect(audioA.engine.stopIntroTrack).toHaveBeenCalled();
 
     // Returning from Screen 2 to Main Screen restarts the intro soundtrack
@@ -281,7 +281,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     expect(audioA.engine.startIntroTrack).toHaveBeenCalledTimes(2);
 
     // Go back to Screen 2 -> stops intro track again
-    fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
 
     // Screen 2 arrow nav + lock plays menu SFX
     fireEvent.keyDown(window, { key: 'ArrowRight' });
@@ -318,7 +318,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
 
   it('does not orphan the owned SoundEngine under React StrictMode when unlocking and skipping Screen 1', () => {
     const createdContexts: Array<{ close: ReturnType<typeof vi.fn>; oscCount: number }> = [];
-    const FakeAudioContextCtor = vi.fn().mockImplementation(() => {
+    const FakeAudioContextCtor = vi.fn().mockImplementation(function FakeAudioContext() {
       const record = { close: vi.fn().mockResolvedValue(undefined), oscCount: 0 };
       createdContexts.push(record);
       return {
@@ -381,7 +381,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
       expect(createdContexts).toHaveLength(1);
 
       // Skipping to Character Select stops the intro track on the SAME context (no orphaned engine!)
-      fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
       expect(createdContexts).toHaveLength(1);
       const oscCountAfterSkip = createdContexts[0].oscCount;
 
@@ -492,7 +492,7 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     try {
       render(<App />);
       fireEvent.click(screen.getByRole('button', { name: /press start/i }));
-      fireEvent.click(screen.getByRole('menuitem', { name: /select character/i }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
 
       // Step 1: First tap on RED SPIKE highlights it & displays SELECT over its avatar without locking P1
       const redSpike = screen.getByRole('option', { name: /red spike/i });

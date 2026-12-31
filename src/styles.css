@@ -864,3 +864,300 @@ button {
     aspect-ratio: 1 / 1;
   }
 }
+
+/* Ticket 02: 9:16 Online Lobby */
+.online-lobby {
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 50% 0%, #152447 0%, #0b132b 58%, #070d1e 100%);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 1.15rem 1.1rem 1.25rem;
+  overflow-y: auto;
+}
+
+.online-lobby-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.online-lobby-title {
+  margin: 0;
+  font-size: 1.2rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #fde047;
+  text-shadow: 0 2px 0 #050811;
+}
+
+.online-card {
+  width: 100%;
+  background: rgba(19, 34, 66, 0.9);
+  border: 2px solid #2b4c7e;
+  border-radius: 6px;
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.online-card--waiting {
+  align-items: center;
+  gap: 0.7rem;
+  border-color: #fde047;
+}
+
+.online-field-label {
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #93c5fd;
+}
+
+.online-field-hint {
+  margin: 0;
+  font-size: 0.65rem;
+  letter-spacing: 0.1em;
+  color: #94a3b8;
+}
+
+.online-text-input,
+.online-code-input {
+  width: 100%;
+  font: inherit;
+  font-size: 0.98rem;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 0.55rem 0.7rem;
+  background: #0a1428;
+  color: #ffffff;
+  border: 2px solid #38bdf8;
+  border-radius: 4px;
+}
+
+.online-code-input {
+  flex: 1;
+  min-width: 0;
+  letter-spacing: 0.25em;
+  text-align: center;
+}
+
+.online-lobby-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.online-join-card {
+  gap: 0.5rem;
+}
+
+.online-join-row {
+  width: 100%;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.online-full-btn {
+  width: 100%;
+}
+
+.overlay-btn--accent {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #7dd3fc;
+}
+
+.online-back-btn {
+  width: 100%;
+}
+
+.online-room-label {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  color: #93c5fd;
+}
+
+.online-room-code {
+  font-size: 2.35rem;
+  line-height: 1;
+  letter-spacing: 0.28em;
+  color: #fde047;
+  text-shadow: 0 3px 0 #050811;
+}
+
+.online-room-status {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #e2e8f0;
+}
+
+.online-search-timer {
+  font-size: 2rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.14em;
+  color: #7dd3fc;
+  text-shadow: 0 2px 0 #050811;
+}
+
+.online-room-error {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #f87171;
+  text-align: center;
+}
+
+/* Ticket 04: Live 2-Player Online Character Select & HUD Player Names */
+.select-screen--online {
+  position: relative;
+}
+
+.hero-player-label {
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.08rem 0.35rem;
+  border-radius: 3px;
+  background: rgba(5, 8, 17, 0.72);
+}
+
+.hero-player-label--p1 {
+  color: #7dd3fc;
+}
+
+.hero-player-label--p2 {
+  color: #fca5a5;
+}
+
+.hero-vs--online {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.select-countdown {
+  min-width: 30px;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.85rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: #fde047;
+  background: rgba(5, 8, 17, 0.88);
+  border: 2px solid #fde047;
+  border-radius: 4px;
+}
+
+.select-countdown--urgent {
+  color: #ffffff;
+  background: #b91c1c;
+  border-color: #fca5a5;
+}
+
+.tile-badge--right {
+  left: auto;
+  right: 4px;
+}
+
+.online-select-overlay {
+  z-index: 10;
+}
+
+.hud-tag--name {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Ticket 05: Canonical Online HUD YOU badge and subtle ping readout */
+.hud-name-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.hud-name-row--right {
+  justify-content: flex-end;
+}
+
+.hud-you-badge {
+  font-size: 0.56rem;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  line-height: 1;
+  padding: 0.14rem 0.28rem;
+  border-radius: 3px;
+  background: #fde047;
+  color: #071929;
+  border: 1px solid #071929;
+}
+
+.hud-ping {
+  font-size: 0.62rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  padding: 0.18rem 0.32rem;
+  border-radius: 3px;
+  background: rgba(7, 25, 41, 0.52);
+  color: #e2e8f0;
+  border: 1px solid rgba(7, 25, 41, 0.7);
+}
+
+.hud-ping--good {
+  color: #86efac;
+}
+
+.hud-ping--warn {
+  color: #fde047;
+}
+
+.hud-ping--high {
+  color: #fca5a5;
+}
+
+/* Ticket 06: Non-freezing online forfeit menu, reconnect grace banner, and post-match handshake */
+.ring-overlay--live-menu {
+  background: rgba(5, 8, 17, 0.72);
+}
+
+.ring-overlay--reconnect {
+  background: rgba(5, 8, 17, 0.8);
+}
+
+.overlay-status {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #7dd3fc;
+}
+
+.overlay-btn--danger {
+  background: #b91c1c;
+  color: #ffffff;
+  border-color: #fca5a5;
+}

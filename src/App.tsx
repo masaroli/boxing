@@ -9,20 +9,50 @@ import {
 import { useTouchEnabled } from './components/MobileControls';
 import { AI_DIFFICULTIES } from './engine/aiController';
 import type { MatchEvent } from './engine/matchEngine';
+import {
+  createWebSocketOnlineClient,
+  type OnlineClient,
+} from './online/onlineClient';
+import { parseInviteRoomCode, sanitizeNickname } from './online/protocol';
+import { OnlineRingScreen } from './screens/OnlineRingScreen';
 import { RingScreen } from './screens/RingScreen';
 import { SelectCharacterScreen } from './screens/SelectCharacterScreen';
 import { TitleScreen } from './screens/TitleScreen';
 import { loadPreferences, savePreferences, type StoredPreferences } from './storage/preferences';
 
-type ScreenId = 'title' | 'select' | 'ring';
+type ScreenId = 'title' | 'select' | 'ring' | 'online';
 
 export interface AppProps {
   readonly audioEngine?: SoundEngine;
+  readonly onlineClient?: OnlineClient;
 }
 
-export function App({ audioEngine }: AppProps = {}) {
+function readInitialInviteCode(): string | null {
+  if (typeof window === 'undefined') return null;
+  return parseInviteRoomCode(window.location.search);
+}
+
+function clearInviteQueryParam(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('room')) return;
+    url.searchParams.delete('room');
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(null, '', nextUrl);
+  } catch {
+    // Ignore restricted history API environments
+  }
+}
+
+export function App({ audioEngine, onlineClient }: AppProps = {}) {
   const [screen, setScreen] = useState<ScreenId>('title');
   const [hasUnlockedTitle, setHasUnlockedTitle] = useState(false);
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() =>
+    readInitialInviteCode(),
+  );
+  const [activeInviteJoinCode, setActiveInviteJoinCode] = useState<string | null>(null);
+  const [onlineInRing, setOnlineInRing] = useState(false);
   const [prefs, setPrefs] = useState<StoredPreferences>(() => loadPreferences());
   const touchEnabled = useTouchEnabled();
 
@@ -32,11 +62,17 @@ export function App({ audioEngine }: AppProps = {}) {
   );
   const audio = audioEngine ?? ownedAudio!;
 
+  const [ownedOnlineClient] = useState<OnlineClient | null>(() =>
+    onlineClient ? null : createWebSocketOnlineClient(),
+  );
+  const online = onlineClient ?? ownedOnlineClient!;
+
   useEffect(() => {
     return () => {
       ownedAudio?.dispose();
+      ownedOnlineClient?.disconnect();
     };
-  }, [ownedAudio]);
+  }, [ownedAudio, ownedOnlineClient]);
 
   useEffect(() => {
     savePreferences(prefs);
@@ -109,14 +145,24 @@ export function App({ audioEngine }: AppProps = {}) {
     });
   }, []);
 
+  const setNickname = useCallback((rawNickname: string) => {
+    const cleaned = sanitizeNickname(rawNickname);
+    setPrefs((prev) => (prev.nickname === cleaned ? prev : { ...prev, nickname: cleaned }));
+  }, []);
+
+  const consumeActiveInviteJoin = useCallback(() => {
+    setActiveInviteJoinCode(null);
+  }, []);
+
   const returnToMainScreen = useCallback(() => {
     audio.playSfx('menu-back');
     setHasUnlockedTitle(true);
+    setOnlineInRing(false);
     audio.startIntroTrack();
     setScreen('title');
   }, [audio]);
 
-  const isTouchRing = screen === 'ring' && touchEnabled;
+  const isTouchRing = (screen === 'ring' || (screen === 'online' && onlineInRing)) && touchEnabled;
 
   return (
     <main className={`arcade-backdrop${isTouchRing ? ' arcade-backdrop--touch-ring' : ''}`}>
@@ -126,11 +172,20 @@ export function App({ audioEngine }: AppProps = {}) {
             initialPhase={hasUnlockedTitle ? 'menu' : 'attract'}
             muted={prefs.muted}
             difficulty={prefs.difficulty}
+            pendingInviteCode={pendingInviteCode}
             onPressStart={() => {
               setHasUnlockedTitle(true);
               audio.unlock();
-              audio.startIntroTrack();
               audio.playSfx('menu-confirm');
+              if (pendingInviteCode) {
+                const code = pendingInviteCode;
+                setPendingInviteCode(null);
+                clearInviteQueryParam();
+                setActiveInviteJoinCode(code);
+                setScreen('online');
+              } else {
+                audio.startIntroTrack();
+              }
             }}
             onToggleMuted={toggleMuted}
             onCycleDifficulty={cycleDifficulty}
@@ -139,6 +194,11 @@ export function App({ audioEngine }: AppProps = {}) {
               audio.stopIntroTrack();
               audio.playSfx('menu-confirm');
               setScreen('select');
+            }}
+            onOpenOnlineFight={() => {
+              audio.stopIntroTrack();
+              audio.playSfx('menu-confirm');
+              setScreen('online');
             }}
           />
         )}
@@ -168,6 +228,23 @@ export function App({ audioEngine }: AppProps = {}) {
             cpuSkin={cpuSkin}
             muted={prefs.muted}
             touchEnabled={touchEnabled}
+            onToggleMuted={toggleMuted}
+            onPlaySfx={playSfx}
+            onMatchEvents={handleMatchEvents}
+            onMainScreen={returnToMainScreen}
+          />
+        )}
+
+        {screen === 'online' && (
+          <OnlineRingScreen
+            onlineClient={online}
+            initialJoinCode={activeInviteJoinCode}
+            nickname={prefs.nickname}
+            muted={prefs.muted}
+            touchEnabled={touchEnabled}
+            onInitialJoinConsumed={consumeActiveInviteJoin}
+            onInRingChange={setOnlineInRing}
+            onChangeNickname={setNickname}
             onToggleMuted={toggleMuted}
             onPlaySfx={playSfx}
             onMatchEvents={handleMatchEvents}

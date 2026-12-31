@@ -33,19 +33,21 @@ describe('localStorage player preferences', () => {
       difficulty: 'hard',
       playerSkinId: ROSTER[2].id,
       cpuSkinId: ROSTER[5].id,
+      nickname: 'LITTLE MAC',
     };
 
     savePreferences(prefs, storage);
     expect(loadPreferences(storage)).toEqual(prefs);
   });
 
-  it('repairs invalid values and guarantees CPU skin differs from player skin', () => {
+  it('repairs invalid values, sanitizes nickname, and guarantees CPU skin differs from player skin', () => {
     const storage = createMemoryStorage({
       [PREFERENCES_STORAGE_KEY]: JSON.stringify({
         muted: 'yes',
         difficulty: 'nightmare',
         playerSkinId: ROSTER[1].id,
         cpuSkinId: ROSTER[1].id, // duplicate!
+        nickname: '  champ!! 1234567890 ',
       }),
     });
 
@@ -55,5 +57,6 @@ describe('localStorage player preferences', () => {
     expect(loaded.playerSkinId).toBe(ROSTER[1].id);
     expect(loaded.cpuSkinId).toBe(pickContrastingOpponent(ROSTER[1]).id);
     expect(loaded.cpuSkinId).not.toBe(loaded.playerSkinId);
+    expect(loaded.nickname).toBe('CHAMP 123456');
   });
 });
