@@ -901,13 +901,24 @@ describe('Online Room End-to-End Flow', () => {
     expect(p1Client.getState().seats.left.lockedSkinId).toBeNull();
 
     // 1st tap highlights Cassius with SELECT pill without locking
+    const heroLeft = screen.getByTestId('online-hero-left');
     fireEvent.click(cassiusTile);
     expect(cassiusTile).toHaveTextContent('SELECT');
     expect(p1Client.getState().seats.left.lockedSkinId).toBeNull();
+    expect(cassiusTile.querySelector('canvas')).toHaveAttribute('data-expression', 'idle');
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute(
+      'data-expression',
+      'idle',
+    );
 
     // 2nd tap confirms lock on Cassius
     fireEvent.click(cassiusTile);
     expect(p1Client.getState().seats.left.lockedSkinId).toBe('03');
+    expect(cassiusTile.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute(
+      'data-expression',
+      'taunt',
+    );
 
     // Lock rival too -> online ring renders mobile VirtualJoystick & TouchPunchButton and forwards touch movement + punch!
     act(() => {

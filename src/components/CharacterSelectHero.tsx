@@ -13,6 +13,8 @@ export function HeroFlagSplit({ leftCountryCode, rightCountryCode }: HeroFlagSpl
       <div className="hero-flag-half hero-flag-half--left">
         <CountryFlagBackdropCanvas
           countryCode={leftCountryCode}
+          width={64}
+          height={64}
           className="hero-flag-canvas"
           testId="hero-flag-left"
         />
@@ -21,6 +23,8 @@ export function HeroFlagSplit({ leftCountryCode, rightCountryCode }: HeroFlagSpl
         {rightCountryCode && (
           <CountryFlagBackdropCanvas
             countryCode={rightCountryCode}
+            width={64}
+            height={64}
             className="hero-flag-canvas"
             testId="hero-flag-right"
           />
@@ -55,12 +59,12 @@ export function HeroFighterContent({
           {playerLabel}
         </span>
       )}
-      <div className="hero-identity">
+      <span className="hero-identity">
         <strong className={`hero-name ${isLeft ? 'hero-name--p1' : 'hero-name--cpu'}`}>
           {skin.name}
         </strong>
         <span className="hero-country">{skin.countryName}</span>
-      </div>
+      </span>
       <div className="hero-avatar-wrap">
         <BoxerAvatarCanvas
           skin={skin}

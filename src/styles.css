@@ -152,7 +152,7 @@ button {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: end;
-  padding: 1.75rem 0.25rem 0;
+  padding: 2.35rem 0.25rem 0;
   margin: -0.65rem -0.75rem 0;
   background:
     radial-gradient(circle at 22% 62%, rgba(56, 189, 248, 0.22), transparent 52%),
@@ -201,8 +201,8 @@ button {
 
 .sound-corner-btn {
   position: absolute;
-  top: 0.55rem;
-  right: 0.55rem;
+  top: 0.35rem;
+  right: 0.4rem;
   z-index: 4;
   padding: 0.25rem;
   background: transparent;
@@ -370,12 +370,13 @@ button {
 
 .roster-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.45rem;
 }
 
 .avatar-tile {
   position: relative;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -563,25 +563,47 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
 
       // Step 1: First tap on CANELO highlights it & displays SELECT over its avatar without locking P1
       const canelo = screen.getByRole('option', { name: /canelo/i });
+      const heroLeft = screen.getByTestId('solo-hero-left');
       fireEvent.click(canelo);
       expect(screen.getByRole('heading', { name: /select your fighter/i })).toBeInTheDocument();
       expect(canelo).toHaveTextContent(/SELECT/i);
       expect(canelo).not.toBeDisabled();
+      expect(canelo.querySelector('canvas')).toHaveAttribute('data-expression', 'idle');
+      expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'idle',
+      );
 
       // Second tap on CANELO confirms P1 and moves to Step 2 (CPU pick)
       fireEvent.click(canelo);
       expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
       expect(canelo).toBeDisabled();
+      expect(canelo.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+      expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'taunt',
+      );
 
       // Step 2: First tap on LENNOX highlights it & displays SELECT without locking CPU yet
       const lennox = screen.getByRole('option', { name: /lennox/i });
+      const heroRight = screen.getByTestId('solo-hero-right');
       fireEvent.click(lennox);
       expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
       expect(lennox).toHaveTextContent(/SELECT/i);
+      expect(lennox.querySelector('canvas')).toHaveAttribute('data-expression', 'idle');
+      expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'idle',
+      );
 
       // Second tap on LENNOX confirms CPU and unlocks FIGHT!
       fireEvent.click(lennox);
       expect(screen.getByRole('button', { name: /fight!/i })).toBeInTheDocument();
+      expect(lennox.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+      expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'taunt',
+      );
     } finally {
       vi.unstubAllGlobals();
     }

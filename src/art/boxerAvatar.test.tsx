@@ -96,6 +96,15 @@ describe('48x48 World Circuit boxer avatars', () => {
     expect(canvas).toHaveAttribute('data-country', 'MEX');
     expect(canvas).toHaveAttribute('data-bg-mode', 'hero');
 
+    const { container: defaultFlagContainer } = render(
+      <CountryFlagBackdropCanvas countryCode="ARG" className="hero-flag-bg" />,
+    );
+    const defaultFlagCanvas = defaultFlagContainer.querySelector('canvas');
+    expect(defaultFlagCanvas).toHaveAttribute('width', '64');
+    expect(defaultFlagCanvas).toHaveAttribute('height', '64');
+    expect(defaultFlagCanvas).toHaveAttribute('data-country', 'ARG');
+    expect(defaultFlagCanvas).toHaveClass('pixel-canvas', 'hero-flag-bg');
+
     const { container: flagContainer } = render(
       <CountryFlagBackdropCanvas countryCode="ENG" width={96} height={48} className="hero-flag-bg" />,
     );

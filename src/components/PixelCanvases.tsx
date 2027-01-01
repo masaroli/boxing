@@ -99,8 +99,8 @@ export interface CountryFlagBackdropCanvasProps {
 /** Renders a darkened, Bayer-dithered 16-bit pixel country flag backdrop into a crisp canvas. */
 export function CountryFlagBackdropCanvas({
   countryCode,
-  width = 96,
-  height = 48,
+  width = 64,
+  height = 64,
   className = '',
   testId,
 }: CountryFlagBackdropCanvasProps) {
