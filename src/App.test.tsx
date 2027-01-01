@@ -114,40 +114,107 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
 
     // All 6 predefined boxers are visible
-    for (const name of ['BUZZSAW', 'RED SPIKE', 'RUSTY', 'SLICK', 'VIPER', 'RONIN']) {
+    for (const name of ['ROQUE', 'CANELO', 'CASSIUS', 'IVAN', 'PACO', 'LENNOX']) {
       expect(screen.getByRole('option', { name: new RegExp(name, 'i') })).toBeInTheDocument();
     }
 
-    // Step 1: pick RED SPIKE as P1 via ArrowRight + Enter
+    // Step 1: pick CANELO as P1 via ArrowRight + Enter
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     fireEvent.keyDown(window, { key: 'Enter' });
 
-    // Step 2: RED SPIKE is now taken/disabled so CPU cannot pick the same skin
-    const redSpikeTile = screen.getByRole('option', { name: /red spike/i });
-    expect(redSpikeTile).toBeDisabled();
+    // Step 2: CANELO is now taken/disabled so CPU cannot pick the same skin
+    const caneloTile = screen.getByRole('option', { name: /canelo/i });
+    expect(caneloTile).toBeDisabled();
 
-    // Pick RONIN as CPU and verify FIGHT! unlocks
-    fireEvent.click(screen.getByRole('option', { name: /ronin/i }));
+    // Pick LENNOX as CPU and verify FIGHT! unlocks
+    fireEvent.click(screen.getByRole('option', { name: /lennox/i }));
     expect(screen.getByRole('button', { name: /fight!/i })).toBeInTheDocument();
 
     const saved = JSON.parse(window.localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}');
     expect(saved.playerSkinId).toBe('02');
     expect(saved.cpuSkinId).toBe('06');
 
-    // Reloading restores P1 cursor on RED SPIKE and saved CPU on RONIN after P1 locks in
+    // Reloading restores P1 cursor on CANELO and saved CPU on LENNOX after P1 locks in
     unmount();
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /press start/i }));
     fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
-    expect(screen.getByRole('option', { name: /red spike/i })).toHaveAttribute(
+    expect(screen.getByRole('option', { name: /canelo/i })).toHaveAttribute(
       'aria-selected',
       'true',
     );
     fireEvent.click(screen.getByRole('button', { name: /lock p1 fighter/i }));
-    expect(screen.getByRole('option', { name: /ronin/i })).toHaveAttribute(
+    expect(screen.getByRole('option', { name: /lennox/i })).toHaveAttribute(
       'aria-selected',
       'true',
     );
+  });
+
+  it('Screen 2: shows flag-backed roster tiles with country codes, Hero VS flag backdrops & country names, and idle <-> taunt transitions on lock/unlock', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
+
+    // Every roster tile uses bgMode="flag" and shows the fighter's country code
+    const expectedTiles = [
+      ['ROQUE', 'ARG'],
+      ['CANELO', 'MEX'],
+      ['CASSIUS', 'USA'],
+      ['IVAN', 'RUS'],
+      ['PACO', 'ESP'],
+      ['LENNOX', 'ENG'],
+    ] as const;
+
+    for (const [name, code] of expectedTiles) {
+      const tile = screen.getByRole('option', { name: new RegExp(name, 'i') });
+      expect(tile).toHaveTextContent(code);
+      const tileCanvas = tile.querySelector('canvas');
+      expect(tileCanvas).toHaveAttribute('data-bg-mode', 'flag');
+      expect(tileCanvas).toHaveAttribute('data-country', code);
+      expect(tileCanvas).toHaveAttribute('data-expression', 'idle');
+    }
+
+    // Step 1 (picking P1): Hero P1 shows ROQUE + ARGENTINA, idle expression, and ARG flag backdrop; CPU half is empty
+    const heroLeft = screen.getByTestId('solo-hero-left');
+    const heroRight = screen.getByTestId('solo-hero-right');
+    expect(heroLeft).toHaveTextContent('ROQUE');
+    expect(heroLeft).toHaveTextContent('ARGENTINA');
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+    expect(screen.getByTestId('hero-flag-left')).toHaveAttribute('data-country', 'ARG');
+    expect(screen.queryByTestId('hero-flag-right')).not.toBeInTheDocument();
+    expect(heroRight.querySelector('canvas[data-expression]')).toBeNull();
+
+    // Lock P1 -> P1 switches to taunt (Hero + Tile), CPU appears with idle expression + contrasting country flag
+    fireEvent.click(screen.getByRole('button', { name: /lock p1 fighter/i }));
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+    expect(
+      screen.getByRole('option', { name: /roque/i }).querySelector('canvas'),
+    ).toHaveAttribute('data-expression', 'taunt');
+    expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+    expect(screen.getByTestId('hero-flag-right')).toBeInTheDocument();
+
+    // Hover/pick CANELO (MEXICO) as CPU and lock -> CPU switches to taunt
+    const caneloTile = screen.getByRole('option', { name: /canelo/i });
+    fireEvent.click(caneloTile);
+    expect(heroRight).toHaveTextContent('CANELO');
+    expect(heroRight).toHaveTextContent('MEXICO');
+    expect(screen.getByTestId('hero-flag-right')).toHaveAttribute('data-country', 'MEX');
+    expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+    expect(caneloTile.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+
+    // Click CPU hero corner to unlock CPU -> CPU reverts to idle while P1 stays taunt
+    fireEvent.click(heroRight);
+    expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+    expect(caneloTile.querySelector('canvas')).toHaveAttribute('data-expression', 'idle');
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+
+    // Click ← CHANGE P1 -> P1 reverts to idle and CPU corner clears
+    fireEvent.click(screen.getByRole('button', { name: /← change p1/i }));
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+    expect(
+      screen.getByRole('option', { name: /roque/i }).querySelector('canvas'),
+    ).toHaveAttribute('data-expression', 'idle');
+    expect(screen.queryByTestId('hero-flag-right')).not.toBeInTheDocument();
   });
 
   it('Screen 3: locks gameplay for 1.5s READY — FIGHT!, supports Esc/P Pause with Resume/Rematch/Main, and completes a bout', () => {
@@ -221,6 +288,179 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/YOU LOSE/i);
     fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
     expect(screen.getByRole('menuitem', { name: /1p vs cpu/i })).toBeInTheDocument();
+  });
+
+  it('Ticket 04 Solo Defeat: renders full-frame PostMatchScreen outside .ring-wrap with Winner taunt vs Loser defeat, flag backdrops, CPU quote, and CHANGE FIGHTER -> Screen 2', () => {
+    const { container } = render(<App />);
+    navigateToRing();
+
+    // Active ring HUD remains clean (no country flags), and Pause modal lives inside .ring-wrap
+    const hud = container.querySelector('.ring-hud')!;
+    expect(hud.querySelectorAll('canvas[data-country]')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: /pause match/i }));
+    const pauseDialog = screen.getByRole('dialog', { name: /match paused/i });
+    expect(pauseDialog.closest('.ring-wrap')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^resume$/i }));
+
+    // Let CPU win the bout
+    act(() => {
+      vi.advanceTimersByTime(63_000);
+    });
+
+    const postMatch = screen.getByTestId('post-match-screen');
+    expect(postMatch).toHaveAttribute('role', 'status');
+    expect(postMatch.closest('.ring-wrap')).toBeNull();
+    expect(postMatch.parentElement).toHaveClass('ring-screen');
+    expect(hud).toHaveAttribute('aria-hidden', 'true');
+    expect(hud.querySelector('.hud-icon-btn--sound')).toBeDisabled();
+
+    // Left (P1: ROQUE / ARGENTINA) lost -> defeat expression; Right (CPU: PACO / SPAIN) won -> taunt + WINNER
+    const leftCard = screen.getByTestId('post-match-card-left');
+    const rightCard = screen.getByTestId('post-match-card-right');
+    expect(leftCard).toHaveTextContent('ROQUE');
+    expect(leftCard).toHaveTextContent('ARGENTINA');
+    expect(leftCard.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'defeat');
+    const leftFlag = screen.getByTestId('post-match-flag-left') as HTMLCanvasElement;
+    expect(leftFlag).toHaveAttribute('data-country', 'ARG');
+    expect(leftFlag.width).toBe(64);
+    expect(leftFlag.height).toBe(64);
+
+    expect(rightCard).toHaveTextContent('WINNER');
+    expect(rightCard.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+    const rightFlag = screen.getByTestId('post-match-flag-right') as HTMLCanvasElement;
+    expect(rightFlag.width).toBe(64);
+    expect(rightFlag.height).toBe(64);
+
+    // Finish badge & CPU victory quote
+    const finishBadge = screen.getByTestId('post-match-finish-badge');
+    expect(['K.O.', 'DECISION']).toContain(finishBadge.textContent);
+    const quoteBox = screen.getByTestId('post-match-quote');
+    expect(quoteBox).toHaveTextContent(/TOO FAST FOR YOU TO TOUCH!/i);
+    expect(quoteBox).toHaveTextContent(/PACO · SPAIN/i);
+
+    // Full-width action stack including CHANGE FIGHTER -> navigates back to Screen 2 Character Select
+    expect(screen.getByRole('button', { name: /^rematch$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /main screen/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /change fighter/i }));
+    expect(screen.getByRole('heading', { name: /select your fighter/i })).toBeInTheDocument();
+  });
+
+  it('Ticket 04 Solo Victory: renders P1 Winner taunt + quote and CPU Loser defeat when P1 defeats Easy AI', () => {
+    render(<App />);
+    navigateToRing({ difficulty: 'easy' });
+
+    // Wait out 1.5s READY — FIGHT!
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+
+    // Walk forward and throw punches until bout ends (KO or Decision)
+    fireEvent.keyDown(window, { code: 'KeyD' });
+    for (let i = 0; i < 190; i++) {
+      if (screen.queryByTestId('post-match-screen')) break;
+      const punchKey = i % 2 === 0 ? 'Space' : 'KeyJ';
+      fireEvent.keyDown(window, { code: punchKey });
+      fireEvent.keyUp(window, { code: punchKey });
+      act(() => {
+        vi.advanceTimersByTime(320);
+      });
+    }
+    fireEvent.keyUp(window, { code: 'KeyD' });
+
+    if (!screen.queryByTestId('post-match-screen')) {
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+    }
+
+    const postMatch = screen.getByTestId('post-match-screen');
+    expect(postMatch).toHaveTextContent(/YOU WIN/i);
+
+    const leftScore = Number(screen.getByTestId('score-left').textContent);
+    const rightScore = Number(screen.getByTestId('score-right').textContent);
+    expect(leftScore).toBeGreaterThan(rightScore);
+    expect(screen.getByTestId('post-match-score')).toHaveTextContent(`${leftScore} – ${rightScore}`);
+
+    const leftCard = screen.getByTestId('post-match-card-left');
+    const rightCard = screen.getByTestId('post-match-card-right');
+    expect(leftCard).toHaveTextContent('WINNER');
+    expect(leftCard.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+    expect(rightCard.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'defeat');
+    expect(rightCard).toHaveTextContent(leftScore >= 50 ? 'K.O.' : 'DEFEAT');
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent(
+      leftScore >= 50 ? 'K.O.' : 'DECISION',
+    );
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/STEEL CHIN\. CHAMPION HEART\./i);
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/ROQUE · ARGENTINA/i);
+  });
+
+  it('Ticket 04 Solo Draw: renders both fighters with defeat expression, DRAW_QUOTE, and DRAW · AT THE BELL attribution', () => {
+    render(<App />);
+    navigateToRing({ difficulty: 'easy' });
+
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+
+    // Trade with Easy AI until tied near the end of the round, then back away at the bell
+    for (let step = 0; step < 420; step++) {
+      if (screen.queryByTestId('post-match-screen')) break;
+      const leftScore = Number(screen.getByTestId('score-left').textContent);
+      const rightScore = Number(screen.getByTestId('score-right').textContent);
+      const clock = screen.getByTestId('match-clock').textContent ?? '1:00';
+      const [mins, secs] = clock.split(':').map(Number);
+      const secondsLeft = mins * 60 + secs;
+
+      if (leftScore === rightScore && leftScore > 0 && secondsLeft <= 2) {
+        // Tied right before the bell: back off left so neither scores in the final 2s
+        fireEvent.keyDown(window, { code: 'KeyA' });
+        act(() => {
+          vi.advanceTimersByTime(160);
+        });
+        fireEvent.keyUp(window, { code: 'KeyA' });
+      } else if (leftScore < rightScore || (leftScore === 0 && rightScore === 0)) {
+        // Behind (or opening): move right toward CPU and punch
+        fireEvent.keyDown(window, { code: 'KeyD' });
+        fireEvent.keyDown(window, { code: 'Space' });
+        fireEvent.keyUp(window, { code: 'Space' });
+        act(() => {
+          vi.advanceTimersByTime(160);
+        });
+        fireEvent.keyUp(window, { code: 'KeyD' });
+      } else if (leftScore === rightScore && leftScore > 0) {
+        // Tied mid-round: alternate up/down away from CPU
+        const evadeY = step % 4 < 2 ? 'KeyW' : 'KeyS';
+        fireEvent.keyDown(window, { code: evadeY });
+        act(() => {
+          vi.advanceTimersByTime(160);
+        });
+        fireEvent.keyUp(window, { code: evadeY });
+      } else {
+        // Ahead: pause briefly so CPU catches up
+        act(() => {
+          vi.advanceTimersByTime(160);
+        });
+      }
+    }
+
+    const postMatch = screen.getByTestId('post-match-screen');
+    expect(postMatch).toHaveTextContent(/^SOLO WORLD CIRCUITDRAW/i);
+    expect(screen.getByRole('heading', { name: 'DRAW' })).toHaveClass('pm-headline--draw');
+    const finalLeft = Number(screen.getByTestId('score-left').textContent);
+    const finalRight = Number(screen.getByTestId('score-right').textContent);
+    expect(finalLeft).toBe(finalRight);
+    expect(screen.getByTestId('post-match-score')).toHaveTextContent(`${finalLeft} – ${finalRight}`);
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('DECISION');
+    expect(
+      screen.getByTestId('post-match-card-left').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    expect(
+      screen.getByTestId('post-match-card-right').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(
+      /NO QUARTER GIVEN — STILL DEADLOCKED AT THE BELL!/i,
+    );
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/DRAW · AT THE BELL/i);
   });
 
   it('lets the player fight back with WASD, Arrow keys, and Space/J/Enter against Easy AI after READY — FIGHT!', () => {
@@ -494,27 +734,49 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
       fireEvent.click(screen.getByRole('button', { name: /press start/i }));
       fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
 
-      // Step 1: First tap on RED SPIKE highlights it & displays SELECT over its avatar without locking P1
-      const redSpike = screen.getByRole('option', { name: /red spike/i });
-      fireEvent.click(redSpike);
+      // Step 1: First tap on CANELO highlights it & displays SELECT over its avatar without locking P1
+      const canelo = screen.getByRole('option', { name: /canelo/i });
+      const heroLeft = screen.getByTestId('solo-hero-left');
+      fireEvent.click(canelo);
       expect(screen.getByRole('heading', { name: /select your fighter/i })).toBeInTheDocument();
-      expect(redSpike).toHaveTextContent(/SELECT/i);
-      expect(redSpike).not.toBeDisabled();
+      expect(canelo).toHaveTextContent(/SELECT/i);
+      expect(canelo).not.toBeDisabled();
+      expect(canelo.querySelector('canvas')).toHaveAttribute('data-expression', 'idle');
+      expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'idle',
+      );
 
-      // Second tap on RED SPIKE confirms P1 and moves to Step 2 (CPU pick)
-      fireEvent.click(redSpike);
+      // Second tap on CANELO confirms P1 and moves to Step 2 (CPU pick)
+      fireEvent.click(canelo);
       expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
-      expect(redSpike).toBeDisabled();
+      expect(canelo).toBeDisabled();
+      expect(canelo.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+      expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'taunt',
+      );
 
-      // Step 2: First tap on RONIN highlights it & displays SELECT without locking CPU yet
-      const ronin = screen.getByRole('option', { name: /ronin/i });
-      fireEvent.click(ronin);
+      // Step 2: First tap on LENNOX highlights it & displays SELECT without locking CPU yet
+      const lennox = screen.getByRole('option', { name: /lennox/i });
+      const heroRight = screen.getByTestId('solo-hero-right');
+      fireEvent.click(lennox);
       expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
-      expect(ronin).toHaveTextContent(/SELECT/i);
+      expect(lennox).toHaveTextContent(/SELECT/i);
+      expect(lennox.querySelector('canvas')).toHaveAttribute('data-expression', 'idle');
+      expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'idle',
+      );
 
-      // Second tap on RONIN confirms CPU and unlocks FIGHT!
-      fireEvent.click(ronin);
+      // Second tap on LENNOX confirms CPU and unlocks FIGHT!
+      fireEvent.click(lennox);
       expect(screen.getByRole('button', { name: /fight!/i })).toBeInTheDocument();
+      expect(lennox.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+      expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'taunt',
+      );
     } finally {
       vi.unstubAllGlobals();
     }

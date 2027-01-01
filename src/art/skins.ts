@@ -1,4 +1,4 @@
-// Structured cosmetic boxer schema + 6 predefined palette-swappable skins.
+// Structured cosmetic boxer schema + 6 World Circuit palette-swappable skins.
 // Every color ramp is a 5-step indexed progression: [outline, shadow, mid, light, highlight].
 
 import { channels, hex } from './frame';
@@ -11,95 +11,131 @@ export type ColorRamp = readonly [
   highlight: string,
 ];
 
-export type HairStyle = 'buzz' | 'mohawk' | 'curly' | 'slick' | 'locs' | 'headband';
+export type CountryCode = 'ARG' | 'MEX' | 'USA' | 'RUS' | 'ESP' | 'ENG';
+
+export type FaceArchetype = 'roque' | 'canelo' | 'cassius' | 'ivan' | 'paco' | 'lennox';
+
+export type HairStyle = 'mopTop' | 'gingerCrop' | 'fade' | 'flattop' | 'slick' | 'locs';
 
 export interface BoxerCosmetic {
   readonly id: string;
   readonly name: string;
+  readonly countryName: string;
+  readonly countryCode: CountryCode;
+  readonly faceArchetype: FaceArchetype;
   readonly skinTone: ColorRamp;
   readonly hairStyle: HairStyle;
   readonly hairColor: ColorRamp;
   readonly gloveColor: ColorRamp;
+  readonly eyeHex: string;
+  readonly victoryQuote: string;
 }
 
+export const DRAW_QUOTE = 'NO QUARTER GIVEN — STILL DEADLOCKED AT THE BELL!';
+
 export const SKIN_TONES = {
+  fairWarm: ['#3a1912', '#a85a43', '#d68567', '#efa98b', '#ffd0b6'],
+  peach: ['#381b13', '#a95c41', '#d98a67', '#f1ad87', '#ffd3b1'],
   deepBrown: ['#1e0d09', '#4f2617', '#743a22', '#955233', '#b8714a'],
-  tan: ['#30160d', '#8a4c2e', '#b8714a', '#d99668', '#f1ba8a'],
-  fair: ['#3a1912', '#b05f48', '#de8d6e', '#f4b394', '#ffd8bf'],
+  pale: ['#351918', '#a05f58', '#d28f86', '#edb7ae', '#ffddd6'],
   olive: ['#26180c', '#76502f', '#a47548', '#c69568', '#e0b585'],
   mediumBrown: ['#26140b', '#6b3d22', '#935d37', '#b67f4e', '#d39f6c'],
-  peach: ['#381b13', '#a95c41', '#d98a67', '#f1ad87', '#ffd3b1'],
 } as const satisfies Record<string, ColorRamp>;
 
 export const HAIR_COLORS = {
   black: ['#08070a', '#17141a', '#29242d', '#3f3845', '#5b5163'],
-  red: ['#2a0408', '#7d0e15', '#c8171e', '#f03c2c', '#ff8d5a'],
   ginger: ['#3a1206', '#8a3110', '#c9541c', '#ec7c32', '#ffae5e'],
-  jet: ['#05060a', '#131826', '#222a3e', '#384664', '#7186b0'],
+  jet: ['#05060a', '#131826', '#222a3e', '#384664', '#86a2d4'],
   blonde: ['#3a2808', '#9a6e1e', '#d2a234', '#eecd5c', '#fff2a6'],
-  sandy: ['#2a190b', '#684320', '#93622e', '#b8854a', '#d8aa6c'],
 } as const satisfies Record<string, ColorRamp>;
 
 export const GLOVE_COLORS = {
-  gold: ['#3a2104', '#9a5906', '#da950c', '#f8c632', '#fff4a8'],
-  white: ['#262838', '#858ba6', '#c6cce0', '#eef1fa', '#ffffff'],
+  celeste: ['#062b42', '#1372a3', '#38bdf8', '#7dd3fc', '#e0f2fe'],
   green: ['#05260d', '#12662a', '#20a33f', '#57d85d', '#bcffa4'],
-  purple: ['#1c0931', '#4e1c8a', '#7e35c8', '#ad67f1', '#e4bcff'],
-  cyan: ['#03273a', '#0a6d96', '#11a8d7', '#4fd8f6', '#c6f9ff'],
   crimson: ['#2c0307', '#7f0f19', '#c3172a', '#ed4152', '#ffa3ab'],
+  white: ['#262838', '#858ba6', '#c6cce0', '#eef1fa', '#ffffff'],
+  gold: ['#3a2104', '#9a5906', '#da950c', '#f8c632', '#fff4a8'],
+  purple: ['#1c0931', '#4e1c8a', '#7e35c8', '#ad67f1', '#e4bcff'],
 } as const satisfies Record<string, ColorRamp>;
-
-/** Fixed headband ramp baked into the 'headband' hair silhouette. */
-export const HEADBAND_RAMP: ColorRamp = ['#2a0306', '#8c0d16', '#d61a24', '#ff4d43', '#ffb09a'];
 
 export const ROSTER: readonly BoxerCosmetic[] = [
   {
     id: '01',
-    name: 'BUZZSAW',
-    skinTone: SKIN_TONES.deepBrown,
-    hairStyle: 'buzz',
+    name: 'ROQUE',
+    countryName: 'ARGENTINA',
+    countryCode: 'ARG',
+    faceArchetype: 'roque',
+    skinTone: SKIN_TONES.fairWarm,
+    hairStyle: 'mopTop',
     hairColor: HAIR_COLORS.black,
-    gloveColor: GLOVE_COLORS.gold,
+    gloveColor: GLOVE_COLORS.celeste,
+    eyeHex: '#1b1419',
+    victoryQuote: 'STEEL CHIN. CHAMPION HEART.',
   },
   {
     id: '02',
-    name: 'RED SPIKE',
-    skinTone: SKIN_TONES.tan,
-    hairStyle: 'mohawk',
-    hairColor: HAIR_COLORS.red,
-    gloveColor: GLOVE_COLORS.white,
+    name: 'CANELO',
+    countryName: 'MEXICO',
+    countryCode: 'MEX',
+    faceArchetype: 'canelo',
+    skinTone: SKIN_TONES.peach,
+    hairStyle: 'gingerCrop',
+    hairColor: HAIR_COLORS.ginger,
+    gloveColor: GLOVE_COLORS.green,
+    eyeHex: '#2f855a',
+    victoryQuote: 'NO BOXING, NO LIFE!',
   },
   {
     id: '03',
-    name: 'RUSTY',
-    skinTone: SKIN_TONES.fair,
-    hairStyle: 'curly',
-    hairColor: HAIR_COLORS.ginger,
-    gloveColor: GLOVE_COLORS.green,
+    name: 'CASSIUS',
+    countryName: 'USA',
+    countryCode: 'USA',
+    faceArchetype: 'cassius',
+    skinTone: SKIN_TONES.deepBrown,
+    hairStyle: 'fade',
+    hairColor: HAIR_COLORS.black,
+    gloveColor: GLOVE_COLORS.crimson,
+    eyeHex: '#1e100c',
+    victoryQuote: 'FLOAT LIKE A BUTTERFLY, STING LIKE A BEE!',
   },
   {
     id: '04',
-    name: 'SLICK',
-    skinTone: SKIN_TONES.olive,
-    hairStyle: 'slick',
-    hairColor: HAIR_COLORS.jet,
-    gloveColor: GLOVE_COLORS.purple,
+    name: 'IVAN',
+    countryName: 'RUSSIA',
+    countryCode: 'RUS',
+    faceArchetype: 'ivan',
+    skinTone: SKIN_TONES.pale,
+    hairStyle: 'flattop',
+    hairColor: HAIR_COLORS.blonde,
+    gloveColor: GLOVE_COLORS.white,
+    eyeHex: '#60a5fa',
+    victoryQuote: 'YOU CANNOT BREAK IRON.',
   },
   {
     id: '05',
-    name: 'VIPER',
-    skinTone: SKIN_TONES.mediumBrown,
-    hairStyle: 'locs',
-    hairColor: HAIR_COLORS.blonde,
-    gloveColor: GLOVE_COLORS.cyan,
+    name: 'PACO',
+    countryName: 'SPAIN',
+    countryCode: 'ESP',
+    faceArchetype: 'paco',
+    skinTone: SKIN_TONES.olive,
+    hairStyle: 'slick',
+    hairColor: HAIR_COLORS.jet,
+    gloveColor: GLOVE_COLORS.gold,
+    eyeHex: '#1a120b',
+    victoryQuote: 'TOO FAST FOR YOU TO TOUCH!',
   },
   {
     id: '06',
-    name: 'RONIN',
-    skinTone: SKIN_TONES.peach,
-    hairStyle: 'headband',
-    hairColor: HAIR_COLORS.sandy,
-    gloveColor: GLOVE_COLORS.crimson,
+    name: 'LENNOX',
+    countryName: 'ENGLAND',
+    countryCode: 'ENG',
+    faceArchetype: 'lennox',
+    skinTone: SKIN_TONES.mediumBrown,
+    hairStyle: 'locs',
+    hairColor: HAIR_COLORS.black,
+    gloveColor: GLOVE_COLORS.purple,
+    eyeHex: '#1a110a',
+    victoryQuote: 'THE CROWN STAYS IN ENGLAND.',
   },
 ];
 
@@ -144,6 +180,11 @@ export function pickContrastingOpponent(player: BoxerCosmetic): BoxerCosmetic {
     }
   }
   return best;
+}
+
+/** Resolve a boxer cosmetic skin by ID, falling back to the first roster fighter. */
+export function resolveSkinById(id: string): BoxerCosmetic {
+  return ROSTER.find((skin) => skin.id === id) ?? ROSTER[0];
 }
 
 /** Resolve player and CPU skins from persisted/requested IDs, guaranteeing they are always distinct. */

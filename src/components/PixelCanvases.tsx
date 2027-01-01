@@ -1,24 +1,32 @@
 // Crisp nearest-neighbor 16-bit pixel-art Canvas components for UI screens.
 
 import { useEffect, useRef } from 'react';
-import { AVATAR_SIZE, drawBoxerAvatar } from '../art/boxerAvatar';
+import {
+  AVATAR_SIZE,
+  type AvatarBgMode,
+  type AvatarExpression,
+  drawBoxerAvatar,
+} from '../art/boxerAvatar';
+import { drawFlagBackdrop } from '../art/countryFlags';
 import { Frame, hex } from '../art/frame';
 import { drawPixelTextCentered } from '../art/pixelFont';
-import type { BoxerCosmetic } from '../art/skins';
+import type { BoxerCosmetic, CountryCode } from '../art/skins';
 import { drawSoundIcon, SOUND_ICON_H, SOUND_ICON_W } from '../art/uiIcons';
 
 export interface BoxerAvatarCanvasProps {
   readonly skin: BoxerCosmetic;
+  readonly expression?: AvatarExpression;
   readonly facing?: 1 | -1;
-  readonly bgMode: 'tile' | 'hero';
+  readonly bgMode?: AvatarBgMode;
   readonly animate?: boolean;
   readonly className?: string;
 }
 
 export function BoxerAvatarCanvas({
   skin,
+  expression = 'idle',
   facing = 1,
-  bgMode,
+  bgMode = 'flag',
   animate = false,
   className = '',
 }: BoxerAvatarCanvasProps) {
@@ -45,6 +53,7 @@ export function BoxerAvatarCanvas({
 
       drawBoxerAvatar(frame, {
         skin,
+        expression,
         facing,
         bgMode,
         bobOffsetY,
@@ -64,13 +73,57 @@ export function BoxerAvatarCanvas({
 
     paint(0);
     return undefined;
-  }, [skin, facing, bgMode, animate]);
+  }, [skin, expression, facing, bgMode, animate]);
 
   return (
     <canvas
       ref={canvasRef}
       width={AVATAR_SIZE}
       height={AVATAR_SIZE}
+      data-expression={expression}
+      data-country={skin.countryCode}
+      data-bg-mode={bgMode}
+      className={`pixel-canvas ${className}`.trim()}
+    />
+  );
+}
+
+export interface CountryFlagBackdropCanvasProps {
+  readonly countryCode: CountryCode;
+  readonly width?: number;
+  readonly height?: number;
+  readonly className?: string;
+  readonly testId?: string;
+}
+
+/** Renders a darkened, Bayer-dithered 16-bit pixel country flag backdrop into a crisp canvas. */
+export function CountryFlagBackdropCanvas({
+  countryCode,
+  width = 64,
+  height = 64,
+  className = '',
+  testId,
+}: CountryFlagBackdropCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+
+    const frame = new Frame(width, height);
+    drawFlagBackdrop(frame, countryCode);
+    frame.present(ctx);
+  }, [countryCode, width, height]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={width}
+      height={height}
+      data-country={countryCode}
+      data-testid={testId}
+      aria-hidden="true"
       className={`pixel-canvas ${className}`.trim()}
     />
   );

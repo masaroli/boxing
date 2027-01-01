@@ -231,6 +231,10 @@ export function App({ audioEngine, onlineClient }: AppProps = {}) {
             onToggleMuted={toggleMuted}
             onPlaySfx={playSfx}
             onMatchEvents={handleMatchEvents}
+            onChangeFighter={() => {
+              audio.playSfx('menu-confirm');
+              setScreen('select');
+            }}
             onMainScreen={returnToMainScreen}
           />
         )}

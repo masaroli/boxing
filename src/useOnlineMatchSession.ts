@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ROSTER, type BoxerCosmetic } from './art/skins';
+import { resolveSkinById } from './art/skins';
 import { IDLE_INPUT, TICK_RATE, type MatchEvent, type MatchState } from './engine/matchEngine';
 import { createKeyboardController } from './input/keyboardInput';
 import { combinePlayerInputs, type TouchController } from './input/touchInput';
@@ -21,10 +21,6 @@ export interface OnlineMatchSessionConfig {
   readonly onlineClient: OnlineClient;
   readonly touchController?: TouchController;
   readonly onMatchEvents?: (events: readonly MatchEvent[]) => void;
-}
-
-function resolveSkinById(id: string): BoxerCosmetic {
-  return ROSTER.find((skin) => skin.id === id) ?? ROSTER[0];
 }
 
 export function useOnlineMatchSession(config: OnlineMatchSessionConfig) {
