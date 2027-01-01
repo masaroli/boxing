@@ -40,15 +40,14 @@ export function BoxerAvatarCanvas({
     let rafId = 0;
 
     const paint = (nowMs: number) => {
-      let bobOffsetY: number | undefined;
-      let gloveOffsetY: number | undefined;
+      let bobOffsetY = 0;
+      let gloveOffsetY = 0;
       if (animate) {
         const t = nowMs / 1000;
         const wave = Math.sin(t * 7.2);
         bobOffsetY = wave > 0.35 ? -2 : wave > -0.35 ? -1 : 0;
         const gloveWave = Math.sin(t * 7.2 - 0.65);
-        const baseGloveY = expression === 'taunt' ? -2 : expression === 'defeat' ? 1 : 0;
-        gloveOffsetY = baseGloveY + (gloveWave > 0.3 ? -2 : gloveWave > -0.4 ? -1 : 0);
+        gloveOffsetY = gloveWave > 0.3 ? -2 : gloveWave > -0.4 ? -1 : 0;
       }
 
       drawBoxerAvatar(frame, {

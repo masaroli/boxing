@@ -7,11 +7,11 @@ import type { CountryCode } from './skins';
 type FlagSampler = (x: number, y: number, w: number, h: number, u: number, v: number, d: number) => Color;
 
 const DARK_VIG = hex('#060913');
+const FLAG_WHITE = hex('#526072');
+const FLAG_WHITE_DARK = hex('#3f4b5b');
 
 const ARG_BLUE = hex('#1d6a96');
 const ARG_BLUE_DARK = hex('#144c6e');
-const ARG_WHITE = hex('#526072');
-const ARG_WHITE_DARK = hex('#3f4b5b');
 const SUN_GOLD = hex('#b8860b');
 const SUN_BRIGHT = hex('#e2ab22');
 
@@ -58,7 +58,7 @@ const FLAG_SAMPLERS: Record<CountryCode, FlagSampler> = {
     let col =
       v < 0.33 || v >= 0.67
         ? ditherPick(d, 0.45, ARG_BLUE_DARK, ARG_BLUE)
-        : ditherPick(d, 0.45, ARG_WHITE_DARK, ARG_WHITE);
+        : ditherPick(d, 0.45, FLAG_WHITE_DARK, FLAG_WHITE);
     const dx = x - w / 2 + 0.5;
     const dy = y - (h / 2) * 0.88 + 0.5;
     const r = Math.hypot(dx, dy);
@@ -78,7 +78,7 @@ const FLAG_SAMPLERS: Record<CountryCode, FlagSampler> = {
       u < 0.333
         ? ditherPick(d, 0.45, MEX_GREEN_DARK, MEX_GREEN)
         : u < 0.667
-          ? ditherPick(d, 0.45, ARG_WHITE_DARK, MEX_WHITE)
+          ? ditherPick(d, 0.45, FLAG_WHITE_DARK, MEX_WHITE)
           : ditherPick(d, 0.45, MEX_RED_DARK, MEX_RED);
     const scale = Math.min(w, h) / 48;
     const nx = Math.round((x - w / 2 + 0.5) / scale);
@@ -95,13 +95,13 @@ const FLAG_SAMPLERS: Record<CountryCode, FlagSampler> = {
     const isRed = Math.floor(v * 9) % 2 === 0;
     let col = isRed
       ? ditherPick(d, 0.4, USA_RED_DARK, USA_RED)
-      : ditherPick(d, 0.4, ARG_WHITE_DARK, USA_WHITE);
+      : ditherPick(d, 0.4, FLAG_WHITE_DARK, USA_WHITE);
     if (u < 0.48 && v < 0.54) {
       col = ditherPick(d, 0.42, USA_NAVY_DARK, USA_NAVY);
-      const gx = Math.round(x * (48 / w));
-      const gy = Math.round(y * (48 / h));
-      if (gx >= 2 && gx <= 20 && gy >= 2 && gy <= 22) {
-        if ((gy % 4 === 3 && gx % 4 === 3) || (gy % 4 === 1 && gx % 4 === 1 && gx > 2 && gy > 2)) {
+      const maxX = Math.floor(w * 0.48) - 2;
+      const maxY = Math.floor(h * 0.54) - 2;
+      if (x >= 2 && x <= maxX && y >= 2 && y <= maxY) {
+        if ((y % 4 === 3 && x % 4 === 3) || (y % 4 === 1 && x % 4 === 1 && x > 2 && y > 2)) {
           col = USA_STAR;
         }
       }
@@ -121,14 +121,14 @@ const FLAG_SAMPLERS: Record<CountryCode, FlagSampler> = {
         ? ditherPick(d, 0.45, ESP_RED_DARK, ESP_RED)
         : ditherPick(d, 0.4, ESP_YELLOW_DARK, ESP_YELLOW);
     const scale = Math.min(w, h) / 48;
-    const ax = Math.round(x / scale);
-    const ay = Math.round(y / scale);
-    if (ax >= 10 && ax <= 15 && ay >= 18 && ay <= 29) {
-      if (ay <= 20 && ax >= 11 && ax <= 14) col = ESP_CREST_GOLD;
-      else if (ay >= 21 && ay <= 27 && ax >= 11 && ax <= 14) {
-        col = ((ax + ay) & 1) === 0 ? ESP_CREST : ESP_CREST_GOLD;
-      } else if (ax === 10 || ax === 15) {
-        col = ARG_WHITE;
+    const cx = Math.round((x - w * 0.28) / scale);
+    const cy = Math.round((y - h * 0.5) / scale);
+    if (cx >= -2 && cx <= 3 && cy >= -6 && cy <= 5) {
+      if (cy <= -4 && cx >= -1 && cx <= 2) col = ESP_CREST_GOLD;
+      else if (cy >= -3 && cy <= 3 && cx >= -1 && cx <= 2) {
+        col = ((cx + cy) & 1) === 0 ? ESP_CREST : ESP_CREST_GOLD;
+      } else if (cx === -2 || cx === 3) {
+        col = FLAG_WHITE;
       }
     }
     return col;

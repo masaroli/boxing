@@ -92,8 +92,6 @@ const GLOVE_RIGHT: readonly string[] = [
 ];
 
 interface HeadExpressionDef {
-  readonly ox: number;
-  readonly oy: number;
   readonly idle: readonly string[];
   readonly taunt: readonly string[];
   readonly defeat: readonly string[];
@@ -101,8 +99,6 @@ interface HeadExpressionDef {
 
 const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
   roque: {
-    ox: 0,
-    oy: 0,
     idle: [
       '......bbbbbbbb......',
       '....bbccccccccbb....',
@@ -111,7 +107,7 @@ const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
       '..bcddeeeeeeeeddcb..',
       '..bcdddeeeeeedddcb..',
       '..bckkkkddddkkkkcb..',
-      '.bbcbkkkddddkkkbcb..',
+      '.bbcbkkkddddkkkbcbb.',
       'bcbddWkkddddkkWddcb.',
       'bcbdddkkdceddkkddcb.',
       'bcbdddddeeeedddddcb.',
@@ -169,8 +165,6 @@ const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
   },
 
   canelo: {
-    ox: 0,
-    oy: 0,
     idle: [
       '......bbbbbbbb......',
       '....bbccccccccbb....',
@@ -237,8 +231,6 @@ const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
   },
 
   cassius: {
-    ox: 0,
-    oy: 0,
     idle: [
       '......bbbbbbbb......',
       '....bbccccccccbb....',
@@ -305,8 +297,6 @@ const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
   },
 
   ivan: {
-    ox: 0,
-    oy: 0,
     idle: [
       '......bbbbbbbb......',
       '....bbccccccccbb....',
@@ -343,7 +333,7 @@ const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
       'bcbdccccbbbbccccdcb.',
       'bcbcddddddddddddcbc.',
       'bcbcddmTmTmTmTddcbc.',
-      'bbbcddmmmmmmmmddcbbb',
+      'bbbcddmmmmmmmmddcbb.',
       '.bbcdddccccccdddcbb.',
       '.bbcccdddeedddcccbb.',
       '..bbbccddddddccbbb..',
@@ -373,8 +363,6 @@ const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
   },
 
   paco: {
-    ox: 0,
-    oy: 0,
     idle: [
       '......bbbbbbbb......',
       '....bbccccccccbb....',
@@ -405,7 +393,7 @@ const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
       '..bcddddddddddddcb..',
       '..bcddddddddkddkcb..',
       '.bbckkkkddddbbbbcbb.',
-      'bcbdbbbbddcedWkkWdcb',
+      'bcbdbbbbdcedWkkWdcb.',
       'bcbddddddeeddddddcb.',
       'bcbdcccdeeeedcccdcb.',
       '.bbcdddkkkkkkdddcbb.',
@@ -441,8 +429,6 @@ const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
   },
 
   lennox: {
-    ox: 0,
-    oy: 0,
     idle: [
       '......bbbbbbbb......',
       '....bbccccccccbb....',
@@ -679,7 +665,7 @@ const OUT_GLOVE = 'G'.charCodeAt(0);
 const paletteCache = new Map<string, Uint32Array>();
 
 function getPalette(skin: BoxerCosmetic): Uint32Array {
-  const key = `${skin.id}:${skin.skinTone[2]}:${skin.hairColor[2]}:${skin.gloveColor[2]}:${skin.eyeHex}`;
+  const key = `${skin.id}:${skin.skinTone.join()}:${skin.hairColor.join()}:${skin.gloveColor.join()}:${skin.eyeHex}`;
   const cached = paletteCache.get(key);
   if (cached) return cached;
 
@@ -809,10 +795,10 @@ export function drawBoxerAvatar(frame: Frame, options: DrawAvatarOptions): void 
   const bgMode = options.bgMode ?? 'flag';
   const exprBobY = expression === 'defeat' ? 1 : 0;
   const exprGloveY = expression === 'taunt' ? -2 : expression === 'defeat' ? 1 : 0;
-  const bobY = Math.round(options.bobOffsetY ?? exprBobY);
-  const gloveBobY = Math.round(
-    options.gloveOffsetY ?? (options.bobOffsetY !== undefined ? options.bobOffsetY : exprGloveY),
-  );
+  const bobDelta = options.bobOffsetY ?? 0;
+  const gloveDelta = options.gloveOffsetY ?? bobDelta;
+  const bobY = Math.round(exprBobY + bobDelta);
+  const gloveBobY = Math.round(exprGloveY + gloveDelta);
   const pal = getPalette(options.skin);
 
   if (bgMode === 'flag') {
@@ -828,8 +814,8 @@ export function drawBoxerAvatar(frame: Frame, options: DrawAvatarOptions): void 
   stampWithOutline(idxBuf, collectMatrix(BODY_TORSO, 2, 27 + bobY), OUT_SKIN);
 
   const arch = HEAD_MATRICES[options.skin.faceArchetype];
-  const headX = 14 + arch.ox;
-  const headY = 10 + arch.oy + bobY;
+  const headX = 14;
+  const headY = 10 + bobY;
   stampWithOutline(idxBuf, collectMatrix(arch[expression], headX, headY), OUT_SKIN);
 
   const hairDef = HAIR_OVERLAYS[options.skin.hairStyle];

@@ -86,7 +86,7 @@ const HEADS: Record<
       '.pqrrssrrrrqpp.',
       '.qrrrrrrrrqqqq.',
       '.pqqrrrrrqqqqp.',
-      '.pqqrqqqqqqrqqq',
+      '.pqqrqqqqqqrqde',
       '.pqqrrrrrqqqqp.',
       '.qrrrrrrrrqqqq.',
       '.pqrrssrrrrqpp.',
@@ -119,7 +119,7 @@ const HEADS: Record<
   },
   flattop: {
     cx: 7,
-    cy: 7,
+    cy: 6,
     rows: [
       '....pppppppp...',
       '..ppqqqqqqqqp..',

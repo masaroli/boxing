@@ -53,9 +53,19 @@ describe('16-bit pixel country flag backdrops', () => {
     expect(Math.abs(cornerR - cornerG)).toBeLessThan(25);
     expect(cornerB).toBeGreaterThanOrEqual(cornerR);
 
-    // Supports wider Hero VS / Post-Match dimensions without throwing
-    const wide = new Frame(96, 48);
-    drawFlagBackdrop(wide, 'ARG');
-    expect(wide.get(48, 22)).not.toBe(hex('#000000'));
+    // Supports wider Hero VS / Post-Match dimensions without throwing or stretching stars/crests
+    const wideArg = new Frame(96, 48);
+    drawFlagBackdrop(wideArg, 'ARG');
+    expect(wideArg.get(48, 22)).not.toBe(hex('#000000'));
+
+    const wideUsa = new Frame(96, 48);
+    drawFlagBackdrop(wideUsa, 'USA');
+    // Star at (3, 3) is 1px crisp (adjacent (4, 3) stays navy, not stretched horizontally)
+    expect(wideUsa.get(3, 3)).not.toBe(wideUsa.get(4, 3));
+
+    const wideEsp = new Frame(96, 48);
+    drawFlagBackdrop(wideEsp, 'ESP');
+    // Crest anchors around ~28% of width (x ~ 27) rather than cramped at left edge (x ~ 12)
+    expect(wideEsp.get(27, 24)).not.toBe(wideEsp.get(12, 24));
   });
 });

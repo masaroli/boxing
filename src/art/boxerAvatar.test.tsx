@@ -91,4 +91,20 @@ describe('48x48 World Circuit boxer avatars', () => {
     rerender(<BoxerAvatarCanvas skin={ROSTER[0]} bgMode="flag" expression="taunt" />);
     expect(container.querySelector('canvas')).toBeInTheDocument();
   });
+
+  it('applies bobOffsetY and gloveOffsetY as additive deltas on top of expression offsets', () => {
+    const skin = ROSTER[0];
+    const idleStatic = new Frame(AVATAR_SIZE, AVATAR_SIZE);
+    const tauntStatic = new Frame(AVATAR_SIZE, AVATAR_SIZE);
+    const tauntBobbed = new Frame(AVATAR_SIZE, AVATAR_SIZE);
+
+    drawBoxerAvatar(idleStatic, { skin, expression: 'idle', bgMode: 'transparent', bobOffsetY: 0 });
+    drawBoxerAvatar(tauntStatic, { skin, expression: 'taunt', bgMode: 'transparent', bobOffsetY: 0 });
+    drawBoxerAvatar(tauntBobbed, { skin, expression: 'taunt', bgMode: 'transparent', bobOffsetY: -1 });
+
+    // Even with explicit bobOffsetY: 0, taunt preserves its lifted glove expression offset vs idle
+    expect(diffPixels(idleStatic, tauntStatic)).toBeGreaterThan(25);
+    // Passing bobOffsetY: -1 shifts the taunt portrait cleanly without losing the expression offset
+    expect(diffPixels(tauntStatic, tauntBobbed)).toBeGreaterThan(50);
+  });
 });
