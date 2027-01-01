@@ -701,17 +701,17 @@ describe('Online Room End-to-End Flow', () => {
     expect(screen.getByTestId('online-hero-left')).toHaveTextContent('MARTIN');
     expect(screen.getByTestId('online-hero-right')).toHaveTextContent('TYSON');
 
-    // P1 moves cursor right to RED SPIKE ('02'), rival locks RED SPIKE first -> tile disabled & P1 nudged off
+    // P1 moves cursor right to CANELO ('02'), rival locks CANELO first -> tile disabled & P1 nudged off
     act(() => {
       fireEvent.keyDown(window, { key: 'ArrowRight' });
     });
-    expect(screen.getByTestId('online-hero-left')).toHaveTextContent('RED SPIKE');
+    expect(screen.getByTestId('online-hero-left')).toHaveTextContent('CANELO');
 
     act(() => {
       p2Client.lockFighter('02');
     });
-    expect(screen.getByRole('option', { name: /red spike/i })).toBeDisabled();
-    expect(screen.getByTestId('online-hero-left')).not.toHaveTextContent('RED SPIKE');
+    expect(screen.getByRole('option', { name: /canelo/i })).toBeDisabled();
+    expect(screen.getByTestId('online-hero-left')).not.toHaveTextContent('CANELO');
 
     // 20-second server countdown ticks down and auto-locks P1 at 0 -> enters ring with both player names on HUD!
     act(() => {
@@ -784,18 +784,18 @@ describe('Online Room End-to-End Flow', () => {
       await Promise.resolve();
     });
 
-    const rustyTile = screen.getByRole('option', { name: /rusty/i });
-    // Synthetic mouseenter on touch must NOT pre-select Rusty
-    fireEvent.mouseEnter(rustyTile);
+    const cassiusTile = screen.getByRole('option', { name: /cassius/i });
+    // Synthetic mouseenter on touch must NOT pre-select Cassius
+    fireEvent.mouseEnter(cassiusTile);
     expect(p1Client.getState().seats.left.lockedSkinId).toBeNull();
 
-    // 1st tap highlights Rusty with SELECT pill without locking
-    fireEvent.click(rustyTile);
-    expect(rustyTile).toHaveTextContent('SELECT');
+    // 1st tap highlights Cassius with SELECT pill without locking
+    fireEvent.click(cassiusTile);
+    expect(cassiusTile).toHaveTextContent('SELECT');
     expect(p1Client.getState().seats.left.lockedSkinId).toBeNull();
 
-    // 2nd tap confirms lock on Rusty
-    fireEvent.click(rustyTile);
+    // 2nd tap confirms lock on Cassius
+    fireEvent.click(cassiusTile);
     expect(p1Client.getState().seats.left.lockedSkinId).toBe('03');
 
     // Lock rival too -> online ring renders mobile VirtualJoystick & TouchPunchButton and forwards touch movement + punch!

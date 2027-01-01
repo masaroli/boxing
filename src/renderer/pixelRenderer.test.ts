@@ -75,14 +75,19 @@ describe('16-bit pixel match renderer', () => {
     const customSkin: BoxerCosmetic = {
       id: 'custom-test',
       name: 'CUSTOM',
-      skinTone: SKIN_TONES.fair,
-      hairStyle: 'mohawk',
-      hairColor: HAIR_COLORS.red,
-      gloveColor: GLOVE_COLORS.cyan,
+      countryName: 'TEST',
+      countryCode: 'USA',
+      faceArchetype: 'ivan',
+      skinTone: SKIN_TONES.pale,
+      hairStyle: 'flattop',
+      hairColor: HAIR_COLORS.ginger,
+      gloveColor: GLOVE_COLORS.purple,
+      eyeHex: '#1b1419',
+      victoryQuote: 'TEST QUOTE.',
     };
 
     renderMatchToFrame(frameA, state, EMPTY_RING_EFFECTS, {
-      leftSkin: ROSTER[0], // deepBrown + black buzz + gold gloves
+      leftSkin: ROSTER[0], // fairWarm + black mopTop + celeste gloves
       rightSkin: ROSTER[5],
     });
     renderMatchToFrame(frameB, state, EMPTY_RING_EFFECTS, {
@@ -93,15 +98,55 @@ describe('16-bit pixel match renderer', () => {
     const lx = Math.round(state.left.x);
     const ly = Math.round(state.left.y);
 
-    // Original left fighter uses gold glove mid/highlight + deep brown skin mid
+    // Original left fighter uses celeste glove mid/highlight + black mopTop
     expect(regionContainsColor(frameA, lx - 15, ly - 24, lx + 25, ly + 24, hex(ROSTER[0].gloveColor[2]))).toBe(true);
     expect(regionContainsColor(frameA, lx - 15, ly - 24, lx + 25, ly + 24, hex(ROSTER[0].gloveColor[4]))).toBe(true);
 
-    // Swapped left fighter uses cyan glove mid/highlight + red mohawk highlight
+    // Swapped left fighter uses purple glove mid/highlight + ginger flattop highlight
     expect(regionContainsColor(frameB, lx - 15, ly - 24, lx + 25, ly + 24, hex(customSkin.gloveColor[2]))).toBe(true);
     expect(regionContainsColor(frameB, lx - 15, ly - 24, lx + 25, ly + 24, hex(customSkin.gloveColor[4]))).toBe(true);
     expect(regionContainsColor(frameB, lx - 15, ly - 24, lx + 25, ly + 24, hex(customSkin.hairColor[3]))).toBe(true);
     expect(diffPixelCount(frameA, frameB)).toBeGreaterThan(80);
+  });
+
+  it('renders non-empty pairwise-distinct top-down sprites for all 6 World Circuit fighters in standing and KO poses', () => {
+    const standingState = createMatch({ seed: 1 });
+    const koState: MatchState = {
+      ...standingState,
+      status: 'finished',
+      outcome: { reason: 'ko', winner: 'right' },
+    };
+
+    const standingFrames: Frame[] = [];
+    const koFrames: Frame[] = [];
+    const lx = Math.round(standingState.left.x);
+    const ly = Math.round(standingState.left.y);
+
+    for (const skin of ROSTER) {
+      const standing = new Frame(ARENA_WIDTH, ARENA_HEIGHT);
+      renderMatchToFrame(standing, standingState, EMPTY_RING_EFFECTS, {
+        leftSkin: skin,
+        rightSkin: ROSTER[(ROSTER.indexOf(skin) + 1) % ROSTER.length],
+      });
+      expect(regionContainsColor(standing, lx - 15, ly - 24, lx + 25, ly + 24, hex(skin.gloveColor[2]))).toBe(true);
+      expect(regionContainsColor(standing, lx - 15, ly - 24, lx + 25, ly + 24, hex(skin.hairColor[2]))).toBe(true);
+      standingFrames.push(standing);
+
+      const ko = new Frame(ARENA_WIDTH, ARENA_HEIGHT);
+      renderMatchToFrame(ko, koState, EMPTY_RING_EFFECTS, {
+        leftSkin: skin,
+        rightSkin: ROSTER[(ROSTER.indexOf(skin) + 1) % ROSTER.length],
+      });
+      expect(diffPixelCount(standing, ko)).toBeGreaterThan(150);
+      koFrames.push(ko);
+    }
+
+    for (let i = 0; i < ROSTER.length; i++) {
+      for (let j = i + 1; j < ROSTER.length; j++) {
+        expect(diffPixelCount(standingFrames[i], standingFrames[j])).toBeGreaterThan(60);
+        expect(diffPixelCount(koFrames[i], koFrames[j])).toBeGreaterThan(60);
+      }
+    }
   });
 
   it('renders distinct silhouettes across idle, active punch, recoil flash, and KO without mutating match state', () => {

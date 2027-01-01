@@ -4,7 +4,7 @@
 
 import { SHOULDER_OFFSET_Y, type FacingDirection } from '../engine/matchEngine';
 import { bayer, type Color, Frame, hex, mix } from './frame';
-import { type BoxerCosmetic, type HairStyle, HEADBAND_RAMP } from './skins';
+import { type BoxerCosmetic, type HairStyle } from './skins';
 
 // ───────────────────────────── hand-authored matrices ─────────────────────────────
 
@@ -54,67 +54,86 @@ const HEADS: Record<
   HairStyle,
   { readonly rows: readonly string[]; readonly cx: number; readonly cy: number }
 > = {
-  buzz: {
+  mopTop: {
+    cx: 7,
+    cy: 7,
+    rows: [
+      '......pqqp.....',
+      '...ppqrrrrqp...',
+      '..pqrrssssrrq..',
+      '.pqrrrrrrrrrrq.',
+      'pqqrrrrrrrrrrqp',
+      'pqrrqqrrrrrqqpd',
+      'pqqqqrrrrrqqqde',
+      'pqqqqqqqqqqqqdd',
+      'pqqqqrrrrrqqqde',
+      'pqrrqqrrrrrqqpd',
+      'pqqrrrrrrrrrrqp',
+      '.pqrrrrrrrrrrq.',
+      '..pqrrssssrrq..',
+      '...ppqrrrrqp...',
+      '......pqqp.....',
+    ],
+  },
+  gingerCrop: {
     cx: 7,
     cy: 7,
     rows: [
       '.......cb......',
-      '....qrrrrrq....',
-      '..qrrsrsrrqd...',
-      '..qrsrrrsrrqd..',
-      '.pqrrsrrrsqdd..',
-      '.pqrrrsrrrqdde.',
-      '.pqqrrrrrqqcdd.',
-      '.ppqqrqrqqqcdec',
-      '.ppqqqqqqqqcdd.',
-      '.pppqqqqqqpcdc.',
-      '.ppppqqqqqpcc..',
-      '..ppppqqqpbcb..',
-      '..ppppppppbb...',
-      '....ppppppp....',
+      '....pqqqqqp....',
+      '..pqrrrrrrqpp..',
+      '..qrsssssrrqqp.',
+      '.pqrrssrrrrqpp.',
+      '.qrrrrrrrrqqqq.',
+      '.pqqrrrrrqqqqp.',
+      '.pqqrqqqqqqrqde',
+      '.pqqrrrrrqqqqp.',
+      '.qrrrrrrrrqqqq.',
+      '.pqrrssrrrrqpp.',
+      '..qrsssssrrqqp.',
+      '..pqrrrrrrqpp..',
+      '....pqqqqqp....',
       '.......ba......',
     ],
   },
-  mohawk: {
+  fade: {
     cx: 7,
     cy: 7,
     rows: [
       '.......cb......',
-      '....cdddddc....',
-      '..cddeeeddcd...',
-      '..cdeeeeeddcd..',
-      '.cdpdpdpdpddd..',
-      '.pqpqqpqqpqdde.',
-      'prrqrrqrrqqcdd.',
-      'qssrssrssrrqdec',
-      'pqrqqrqqrqqcdd.',
-      '.pqpqqpqqpqcdc.',
-      '.bcpbpcpbpcbc..',
-      '..bccccccccbb..',
-      '..abbbbbbbba...',
-      '....aaaaaaa....',
+      '....cqqqqqc....',
+      '..ccqrrrrrqd...',
+      '..cqrssssrrqd..',
+      '.ccqrrrrrrrqdd.',
+      '.cqrrrrrrrrqdde',
+      '.pqqrrrrrqqqcdd',
+      '.pqqqqrqqqqqcde',
+      '.pqqrrrrrqqqcdd',
+      '.cqrrrrrrrrqdde',
+      '.ccqrrrrrrrqdd.',
+      '..cqrssssrrqd..',
+      '..ccqrrrrrqd...',
+      '....cqqqqqc....',
       '.......ba......',
     ],
   },
-  curly: {
+  flattop: {
     cx: 7,
-    cy: 7,
+    cy: 6,
     rows: [
-      '...pqqp.pqqp...',
-      '..prsqqprsqqp..',
-      '.prssqprssqpqp.',
-      'pqrqqprsqqprqp.',
-      'prsqprssqprsqd.',
-      'qrssqrsqqprsqd.',
-      'pqqprsqqprssqd.',
-      'prsqqqprsqqqpdc',
-      'pqqprsqprsqqpd.',
-      'prsqqqprsqqprd.',
-      'pqqprsqqqprsqp.',
-      '.pqqqqprsqqqpp.',
-      '.ppqqpqqqpqqpp.',
-      '..ppqqp.pqqpp..',
-      '...ppp...ppp...',
+      '....pppppppp...',
+      '..ppqqqqqqqqp..',
+      '.pqqrrrrrrrrqp.',
+      '.pqrrrrrrrrrrq.',
+      '.pqrssssssssrqd',
+      '.pqrssssssssrqd',
+      '.pqrssssssssrqe',
+      '.pqrssssssssrqd',
+      '.pqrssssssssrqd',
+      '.pqrrrrrrrrrrq.',
+      '.pqqrrrrrrrrqp.',
+      '..ppqqqqqqqqp..',
+      '....pppppppp...',
     ],
   },
   slick: {
@@ -157,27 +176,6 @@ const HEADS: Record<
       '...pqpqpqpqpp....',
       '..pq.pq.pq.pq....',
       '..p..p..p..p.....',
-    ],
-  },
-  headband: {
-    cx: 11,
-    cy: 7,
-    rows: [
-      '...........cb......',
-      '........JJJJJJJ....',
-      '......JJrsrrsrJJ...',
-      'hJ....JqrsrrsrrqH..',
-      'hHJ..JqrsrrsrrsrqH.',
-      '.hHJ.HqrrrsrrrsrqHd',
-      '..hHJHqqrrrrrrqqqHd',
-      '...hHHqqqrqrqqqqqHe',
-      '..hHhHpqqqqqqqqqpHd',
-      '.hHHhHppqqqqqqqqph.',
-      'hHH..hppppqqqqpph..',
-      'hh....hpppppppph...',
-      '......hhpppppphh...',
-      '........hhhhhhh....',
-      '...........ba......',
     ],
   },
 };
@@ -265,16 +263,16 @@ const HEAD_PIXELS: Record<
   HairStyle,
   { readonly pixels: Int16Array; readonly cx: number; readonly cy: number }
 > = {
-  buzz: { pixels: compileMatrix(HEADS.buzz.rows), cx: HEADS.buzz.cx, cy: HEADS.buzz.cy },
-  mohawk: { pixels: compileMatrix(HEADS.mohawk.rows), cx: HEADS.mohawk.cx, cy: HEADS.mohawk.cy },
-  curly: { pixels: compileMatrix(HEADS.curly.rows), cx: HEADS.curly.cx, cy: HEADS.curly.cy },
+  mopTop: { pixels: compileMatrix(HEADS.mopTop.rows), cx: HEADS.mopTop.cx, cy: HEADS.mopTop.cy },
+  gingerCrop: {
+    pixels: compileMatrix(HEADS.gingerCrop.rows),
+    cx: HEADS.gingerCrop.cx,
+    cy: HEADS.gingerCrop.cy,
+  },
+  fade: { pixels: compileMatrix(HEADS.fade.rows), cx: HEADS.fade.cx, cy: HEADS.fade.cy },
+  flattop: { pixels: compileMatrix(HEADS.flattop.rows), cx: HEADS.flattop.cx, cy: HEADS.flattop.cy },
   slick: { pixels: compileMatrix(HEADS.slick.rows), cx: HEADS.slick.cx, cy: HEADS.slick.cy },
   locs: { pixels: compileMatrix(HEADS.locs.rows), cx: HEADS.locs.cx, cy: HEADS.locs.cy },
-  headband: {
-    pixels: compileMatrix(HEADS.headband.rows),
-    cx: HEADS.headband.cx,
-    cy: HEADS.headband.cy,
-  },
 };
 
 // ───────────────────────────── indexed palette table ─────────────────────────────
@@ -284,7 +282,6 @@ export type FlashMode = 'none' | 'hit' | 'block';
 const OUT_SKIN = 'O'.charCodeAt(0);
 const OUT_HAIR = 'P'.charCodeAt(0);
 const OUT_GLOVE = 'W'.charCodeAt(0);
-const OUT_BAND = 'X'.charCodeAt(0);
 const BOOT_DARK = 'k'.charCodeAt(0);
 
 const paletteCache = new Map<string, Uint32Array>();
@@ -297,7 +294,6 @@ function buildPalette(skin: BoxerCosmetic, flash: FlashMode): Uint32Array {
   const s = skin.skinTone.map(hex);
   const h = skin.hairColor.map(hex);
   const g = skin.gloveColor.map(hex);
-  const b = HEADBAND_RAMP.map(hex);
 
   const pal = new Uint32Array(128);
   const put = (ch: string, c: Color) => {
@@ -323,10 +319,6 @@ function buildPalette(skin: BoxerCosmetic, flash: FlashMode): Uint32Array {
   put('l', hex('#a59e92'));
   put('L', hex('#f6f2e6'));
 
-  put('h', b[1]);
-  put('H', b[2]);
-  put('J', b[3]);
-
   put('t', mix(g[0], g[1], 0.4));
   put('u', mix(g[1], g[0], 0.25));
   put('v', g[2]);
@@ -336,7 +328,6 @@ function buildPalette(skin: BoxerCosmetic, flash: FlashMode): Uint32Array {
   put('O', s[0]);
   put('P', h[0]);
   put('W', g[0]);
-  put('X', b[0]);
 
   if (flash === 'hit') {
     const darkRed = hex('#5a0a12');
@@ -345,7 +336,7 @@ function buildPalette(skin: BoxerCosmetic, flash: FlashMode): Uint32Array {
       const c = pal[k];
       if (c === 0) continue;
       const isOutline =
-        k === OUT_SKIN || k === OUT_HAIR || k === OUT_GLOVE || k === OUT_BAND || k === BOOT_DARK;
+        k === OUT_SKIN || k === OUT_HAIR || k === OUT_GLOVE || k === BOOT_DARK;
       pal[k] = isOutline ? darkRed : mix(c, white, 0.78);
     }
   } else if (flash === 'block') {
@@ -586,7 +577,7 @@ function composeStanding(buf: SpriteBuf, skin: BoxerCosmetic, rig: BoxerRig): vo
   stampParts(
     buf,
     [{ pixels: head.pixels, count: head.pixels.length, ox: 1 + bx + rig.headShift - head.cx, oy: -head.cy }],
-    skin.hairStyle === 'headband' ? OUT_BAND : OUT_HAIR,
+    OUT_HAIR,
   );
 
   stampParts(
@@ -619,7 +610,7 @@ function composeKo(buf: SpriteBuf, skin: BoxerCosmetic): void {
   stampParts(
     buf,
     [{ pixels: head.pixels, count: head.pixels.length, ox: 3 - head.cx, oy: -head.cy }],
-    skin.hairStyle === 'headband' ? OUT_BAND : OUT_HAIR,
+    OUT_HAIR,
   );
   stampParts(buf, [{ pixels: GLOVE_TOP_PIXELS, count: GLOVE_TOP_PIXELS.length, ox: 11, oy: -23 }], OUT_GLOVE);
   stampParts(buf, [{ pixels: GLOVE_BOTTOM_PIXELS, count: GLOVE_BOTTOM_PIXELS.length, ox: -19, oy: 12 }], OUT_GLOVE);
