@@ -1194,4 +1194,326 @@ describe('Online Room End-to-End Flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /main screen/i }));
     expect(screen.getByRole('menuitem', { name: /online fight/i })).toBeInTheDocument();
   });
+
+  it('Ticket 04 Online Post-Match: renders full-frame PostMatchScreen outside .ring-wrap across draw, forfeit, rival-vote banners, and disconnect while keeping HUD clean and Match Menu in-ring', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+    p2Client.setNickname('EL_TORO');
+
+    window.localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ nickname: 'CHAMP' }),
+    );
+
+    const { container } = render(<App onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Lock ROQUE (01, ARG) vs CANELO (02, MEX)
+    act(() => {
+      p1Client.lockFighter('01');
+      p2Client.lockFighter('02');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+    });
+
+    // In-ring HUD stays clean (no country flags) and Match Menu remains inside .ring-wrap
+    const hud = container.querySelector('.ring-hud')!;
+    expect(hud.querySelectorAll('canvas[data-country]')).toHaveLength(0);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    const matchMenu = screen.getByRole('dialog', { name: /online match menu/i });
+    expect(matchMenu.closest('.ring-wrap')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^resume$/i }));
+
+    // 1) Timeout Draw -> both fighters bruised (defeat), DRAW_QUOTE, DECISION badge
+    act(() => {
+      server.advanceRoomTicks('ABCD', ROUND_DURATION_TICKS);
+    });
+    const drawPostMatch = screen.getByTestId('post-match-screen');
+    expect(drawPostMatch.closest('.ring-wrap')).toBeNull();
+    expect(drawPostMatch.parentElement).toHaveClass('ring-screen');
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('DECISION');
+    expect(screen.getByTestId('post-match-card-left')).toHaveTextContent('CHAMP');
+    expect(screen.getByTestId('post-match-card-left')).toHaveTextContent('ROQUE');
+    expect(screen.getByTestId('post-match-card-left')).toHaveTextContent('ARGENTINA');
+    expect(screen.getByTestId('post-match-card-right')).toHaveTextContent('EL_TORO');
+    expect(screen.getByTestId('post-match-card-right')).toHaveTextContent('CANELO');
+    expect(screen.getByTestId('post-match-card-right')).toHaveTextContent('MEXICO');
+    expect(
+      screen.getByTestId('post-match-card-left').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    expect(
+      screen.getByTestId('post-match-card-right').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(
+      /NO QUARTER GIVEN — STILL DEADLOCKED AT THE BELL!/i,
+    );
+
+    // Rival votes CHANGE FIGHTER first -> banner displays RIVAL WANTS TO CHANGE FIGHTER
+    act(() => {
+      p2Client.sendPostMatchAction('change-fighter');
+    });
+    expect(screen.getByTestId('post-match-status')).toHaveTextContent(
+      'RIVAL WANTS TO CHANGE FIGHTER',
+    );
+
+    // Local player votes REMATCH -> WAITING FOR RIVAL... -> wait, since rival already voted change-fighter, room moves to selecting!
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /^rematch$/i }));
+    });
+    expect(screen.getByTestId('select-countdown')).toHaveTextContent('20');
+
+    // Lock CASSIUS (03, USA) vs IVAN (04, RUS) for Bout 2 -> P2 forfeits!
+    act(() => {
+      p1Client.lockFighter('03');
+      p2Client.lockFighter('04');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+      p2Client.forfeit();
+    });
+
+    expect(screen.getByTestId('post-match-screen')).toHaveTextContent(/OPPONENT FORFEITED — YOU WIN/i);
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('FORFEIT');
+    expect(
+      screen.getByTestId('post-match-card-left').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'taunt');
+    expect(
+      screen.getByTestId('post-match-card-right').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(
+      /FLOAT LIKE A BUTTERFLY, STING LIKE A BEE!/i,
+    );
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/CASSIUS · USA/i);
+
+    // Rival votes REMATCH -> banner displays RIVAL WANTS REMATCH -> P1 clicks REMATCH -> Bout 3!
+    act(() => {
+      p2Client.sendPostMatchAction('rematch');
+    });
+    expect(screen.getByTestId('post-match-status')).toHaveTextContent('RIVAL WANTS REMATCH');
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /^rematch$/i }));
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+    });
+
+    // Bout 3 -> P2 disconnects and grace expires -> DISCONNECT badge + Winner taunt vs Loser defeat + OPPONENT LEFT
+    act(() => {
+      p2Client.disconnect();
+      server.advanceReconnectSeconds('ABCD', RECONNECT_GRACE_SECONDS);
+    });
+    expect(screen.getByTestId('post-match-screen')).toHaveTextContent(/OPPONENT DISCONNECTED — YOU WIN/i);
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('DISCONNECT');
+    expect(screen.getByTestId('post-match-status')).toHaveTextContent('OPPONENT LEFT');
+    expect(screen.getByRole('button', { name: /online lobby/i })).toBeInTheDocument();
+  });
+
+  it('Ticket 04 Online KO & Decision: renders K.O. and DECISION badges, winner quote, and 64x64 transparent portraits on real server endings', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+    p2Client.setNickname('LONDON_PRIDE');
+
+    window.localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ nickname: 'MADRID' }),
+    );
+
+    render(<App onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Bout 1: PACO (05, ESP) vs LENNOX (06, ENG) -> P1 lands a few hits and clock runs out -> DECISION win
+    act(() => {
+      p1Client.lockFighter('05');
+      p2Client.lockFighter('06');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+      p1Client.sendInput({ moveX: 1, moveY: -1, punch: false });
+      server.advanceRoomTicks('ABCD', 8);
+      p1Client.sendInput({ moveX: 1, moveY: 0, punch: false });
+      server.advanceRoomTicks('ABCD', 30);
+    });
+
+    for (let hit = 0; hit < 4; hit++) {
+      act(() => {
+        const state = p1Client.getState().matchState;
+        const targetY = state ? state.right.y + (state.right.y < 100 ? 8 : -8) : 100;
+        const dy = state ? targetY - state.left.y : 0;
+        const moveY = dy > 2 ? 1 : dy < -2 ? -1 : 0;
+        p1Client.sendInput({ moveX: 1, moveY, punch: false });
+        server.advanceRoomTicks('ABCD', 18);
+        p1Client.sendInput({ moveX: 1, moveY: 0, punch: true });
+        server.advanceRoomTicks('ABCD', 4);
+        p1Client.sendInput({ moveX: 1, moveY: 0, punch: false });
+        server.advanceRoomTicks('ABCD', 18);
+      });
+    }
+
+    act(() => {
+      server.advanceRoomTicks('ABCD', ROUND_DURATION_TICKS);
+    });
+
+    expect(screen.getByTestId('post-match-screen')).toHaveTextContent(/YOU WIN — DECISION/i);
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('DECISION');
+    expect(screen.getByTestId('post-match-card-left')).toHaveTextContent('WINNER');
+    expect(screen.getByTestId('post-match-card-right')).toHaveTextContent('DEFEAT');
+    expect(
+      screen.getByTestId('post-match-card-left').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'taunt');
+    expect(
+      screen.getByTestId('post-match-card-left').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-bg-mode', 'transparent');
+    expect(
+      screen.getByTestId('post-match-card-right').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    const leftFlag = screen.getByTestId('post-match-flag-left') as HTMLCanvasElement;
+    expect(leftFlag.width).toBe(64);
+    expect(leftFlag.height).toBe(64);
+    expect(leftFlag).toHaveAttribute('data-country', 'ESP');
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/TOO FAST FOR YOU TO TOUCH!/i);
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/PACO · SPAIN/i);
+
+    // Rematch -> Bout 2: P1 punches until KO (50 pts)
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /^rematch$/i }));
+      p2Client.sendPostMatchAction('rematch');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+      p1Client.sendInput({ moveX: 1, moveY: -1, punch: false });
+      server.advanceRoomTicks('ABCD', 8);
+      p1Client.sendInput({ moveX: 1, moveY: 0, punch: false });
+      server.advanceRoomTicks('ABCD', 30);
+    });
+
+    for (let hit = 0; hit < 100; hit++) {
+      if (screen.queryByTestId('post-match-screen')) break;
+      act(() => {
+        const state = p1Client.getState().matchState;
+        const targetY = state ? state.right.y + (state.right.y < 100 ? 8 : -8) : 100;
+        const dy = state ? targetY - state.left.y : 0;
+        const moveY = dy > 2 ? 1 : dy < -2 ? -1 : 0;
+        p1Client.sendInput({ moveX: 1, moveY, punch: false });
+        server.advanceRoomTicks('ABCD', 6);
+        p1Client.sendInput({ moveX: 1, moveY: 0, punch: true });
+        server.advanceRoomTicks('ABCD', 4);
+        p1Client.sendInput({ moveX: 1, moveY: 0, punch: false });
+        server.advanceRoomTicks('ABCD', 16);
+        vi.advanceTimersByTime(50);
+      });
+    }
+
+    expect(screen.getByTestId('post-match-screen')).toHaveTextContent(/YOU WIN — K\.O\.!/i);
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('K.O.');
+    expect(screen.getByTestId('post-match-card-right')).toHaveTextContent('K.O.');
+
+    act(() => {
+      p1Client.disconnect();
+      p2Client.disconnect();
+    });
+  });
+
+  it('Ticket 04 Guest (P2) Online Post-Match & Local Disconnect: renders RIVAL (P1) vs YOU (P2), Guest win/loss tones, and DISCONNECTED banner on closed socket', async () => {
+    const server = createInMemoryRoomServer();
+    const hostClient = server.makeClient();
+    const guestClient = server.makeClient();
+    hostClient.setNickname('HOST_P1');
+
+    window.localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ nickname: 'GUEST_P2' }),
+    );
+
+    await act(async () => {
+      await hostClient.createRoom();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const { container } = render(<App onlineClient={guestClient} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    fireEvent.change(screen.getByLabelText(/join code/i), { target: { value: 'ABCD' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^join$/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Host (left) locks ROQUE (01, ARG), Guest (right) locks CANELO (02, MEX)
+    act(() => {
+      hostClient.lockFighter('01');
+      guestClient.lockFighter('02');
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+    });
+
+    // Bout 1: Host forfeits -> Guest (P2 / right) wins!
+    act(() => {
+      hostClient.forfeit();
+    });
+
+    const hud = container.querySelector('.ring-hud')!;
+    expect(hud).toHaveAttribute('aria-hidden', 'true');
+    expect(hud.querySelector('.hud-icon-btn--sound')).toBeDisabled();
+
+    expect(screen.getByRole('heading', { name: /opponent forfeited — you win/i })).toHaveClass(
+      'pm-headline--win',
+    );
+    expect(screen.getByTestId('post-match-card-left')).toHaveTextContent('RIVAL (P1)');
+    expect(screen.getByTestId('post-match-card-left')).toHaveTextContent('HOST_P1');
+    expect(
+      screen.getByTestId('post-match-card-left').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    expect(screen.getByTestId('post-match-card-right')).toHaveTextContent('YOU (P2)');
+    expect(screen.getByTestId('post-match-card-right')).toHaveTextContent('GUEST_P2');
+    expect(
+      screen.getByTestId('post-match-card-right').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'taunt');
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/NO BOXING, NO LIFE!/i);
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/CANELO · MEXICO/i);
+
+    // Rematch -> Bout 2: Guest forfeits -> Guest sees loss tone & Host quote, then socket closes -> DISCONNECTED branch
+    act(() => {
+      hostClient.sendPostMatchAction('rematch');
+      fireEvent.click(screen.getByRole('button', { name: /^rematch$/i }));
+      server.advanceRoomTicks('ABCD', READY_LOCK_TICKS);
+      guestClient.forfeit();
+    });
+
+    expect(screen.getByRole('heading', { name: /you forfeited — you lose/i })).toHaveClass(
+      'pm-headline--lose',
+    );
+    expect(
+      screen.getByTestId('post-match-card-left').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'taunt');
+    expect(
+      screen.getByTestId('post-match-card-right').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/STEEL CHIN\. CHAMPION HEART\./i);
+
+    act(() => {
+      server.dropRoomSocket('ABCD', 'right');
+    });
+    expect(screen.getByTestId('post-match-status')).toHaveTextContent('DISCONNECTED');
+    expect(screen.getByRole('button', { name: /online lobby/i })).toBeInTheDocument();
+
+    act(() => {
+      hostClient.disconnect();
+      guestClient.disconnect();
+    });
+  });
 });
