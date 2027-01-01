@@ -150,6 +150,73 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     );
   });
 
+  it('Screen 2: shows flag-backed roster tiles with country codes, Hero VS flag backdrops & country names, and idle <-> taunt transitions on lock/unlock', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
+
+    // Every roster tile uses bgMode="flag" and shows the fighter's country code
+    const expectedTiles = [
+      ['ROQUE', 'ARG'],
+      ['CANELO', 'MEX'],
+      ['CASSIUS', 'USA'],
+      ['IVAN', 'RUS'],
+      ['PACO', 'ESP'],
+      ['LENNOX', 'ENG'],
+    ] as const;
+
+    for (const [name, code] of expectedTiles) {
+      const tile = screen.getByRole('option', { name: new RegExp(name, 'i') });
+      expect(tile).toHaveTextContent(code);
+      const tileCanvas = tile.querySelector('canvas');
+      expect(tileCanvas).toHaveAttribute('data-bg-mode', 'flag');
+      expect(tileCanvas).toHaveAttribute('data-country', code);
+      expect(tileCanvas).toHaveAttribute('data-expression', 'idle');
+    }
+
+    // Step 1 (picking P1): Hero P1 shows ROQUE + ARGENTINA, idle expression, and ARG flag backdrop; CPU half is empty
+    const heroLeft = screen.getByTestId('solo-hero-left');
+    const heroRight = screen.getByTestId('solo-hero-right');
+    expect(heroLeft).toHaveTextContent('ROQUE');
+    expect(heroLeft).toHaveTextContent('ARGENTINA');
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+    expect(screen.getByTestId('hero-flag-left')).toHaveAttribute('data-country', 'ARG');
+    expect(screen.queryByTestId('hero-flag-right')).not.toBeInTheDocument();
+    expect(heroRight.querySelector('canvas[data-expression]')).toBeNull();
+
+    // Lock P1 -> P1 switches to taunt (Hero + Tile), CPU appears with idle expression + contrasting country flag
+    fireEvent.click(screen.getByRole('button', { name: /lock p1 fighter/i }));
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+    expect(
+      screen.getByRole('option', { name: /roque/i }).querySelector('canvas'),
+    ).toHaveAttribute('data-expression', 'taunt');
+    expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+    expect(screen.getByTestId('hero-flag-right')).toBeInTheDocument();
+
+    // Hover/pick CANELO (MEXICO) as CPU and lock -> CPU switches to taunt
+    const caneloTile = screen.getByRole('option', { name: /canelo/i });
+    fireEvent.click(caneloTile);
+    expect(heroRight).toHaveTextContent('CANELO');
+    expect(heroRight).toHaveTextContent('MEXICO');
+    expect(screen.getByTestId('hero-flag-right')).toHaveAttribute('data-country', 'MEX');
+    expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+    expect(caneloTile.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+
+    // Click CPU hero corner to unlock CPU -> CPU reverts to idle while P1 stays taunt
+    fireEvent.click(heroRight);
+    expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+    expect(caneloTile.querySelector('canvas')).toHaveAttribute('data-expression', 'idle');
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+
+    // Click ← CHANGE P1 -> P1 reverts to idle and CPU corner clears
+    fireEvent.click(screen.getByRole('button', { name: /← change p1/i }));
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+    expect(
+      screen.getByRole('option', { name: /roque/i }).querySelector('canvas'),
+    ).toHaveAttribute('data-expression', 'idle');
+    expect(screen.queryByTestId('hero-flag-right')).not.toBeInTheDocument();
+  });
+
   it('Screen 3: locks gameplay for 1.5s READY — FIGHT!, supports Esc/P Pause with Resume/Rematch/Main, and completes a bout', () => {
     render(<App />);
     navigateToRing();
@@ -496,25 +563,47 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
 
       // Step 1: First tap on CANELO highlights it & displays SELECT over its avatar without locking P1
       const canelo = screen.getByRole('option', { name: /canelo/i });
+      const heroLeft = screen.getByTestId('solo-hero-left');
       fireEvent.click(canelo);
       expect(screen.getByRole('heading', { name: /select your fighter/i })).toBeInTheDocument();
       expect(canelo).toHaveTextContent(/SELECT/i);
       expect(canelo).not.toBeDisabled();
+      expect(canelo.querySelector('canvas')).toHaveAttribute('data-expression', 'idle');
+      expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'idle',
+      );
 
       // Second tap on CANELO confirms P1 and moves to Step 2 (CPU pick)
       fireEvent.click(canelo);
       expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
       expect(canelo).toBeDisabled();
+      expect(canelo.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+      expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'taunt',
+      );
 
       // Step 2: First tap on LENNOX highlights it & displays SELECT without locking CPU yet
       const lennox = screen.getByRole('option', { name: /lennox/i });
+      const heroRight = screen.getByTestId('solo-hero-right');
       fireEvent.click(lennox);
       expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
       expect(lennox).toHaveTextContent(/SELECT/i);
+      expect(lennox.querySelector('canvas')).toHaveAttribute('data-expression', 'idle');
+      expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'idle',
+      );
 
       // Second tap on LENNOX confirms CPU and unlocks FIGHT!
       fireEvent.click(lennox);
       expect(screen.getByRole('button', { name: /fight!/i })).toBeInTheDocument();
+      expect(lennox.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+      expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute(
+        'data-expression',
+        'taunt',
+      );
     } finally {
       vi.unstubAllGlobals();
     }
