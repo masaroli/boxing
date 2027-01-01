@@ -114,37 +114,37 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
 
     // All 6 predefined boxers are visible
-    for (const name of ['BUZZSAW', 'RED SPIKE', 'RUSTY', 'SLICK', 'VIPER', 'RONIN']) {
+    for (const name of ['ROQUE', 'CANELO', 'CASSIUS', 'IVAN', 'PACO', 'LENNOX']) {
       expect(screen.getByRole('option', { name: new RegExp(name, 'i') })).toBeInTheDocument();
     }
 
-    // Step 1: pick RED SPIKE as P1 via ArrowRight + Enter
+    // Step 1: pick CANELO as P1 via ArrowRight + Enter
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     fireEvent.keyDown(window, { key: 'Enter' });
 
-    // Step 2: RED SPIKE is now taken/disabled so CPU cannot pick the same skin
-    const redSpikeTile = screen.getByRole('option', { name: /red spike/i });
-    expect(redSpikeTile).toBeDisabled();
+    // Step 2: CANELO is now taken/disabled so CPU cannot pick the same skin
+    const caneloTile = screen.getByRole('option', { name: /canelo/i });
+    expect(caneloTile).toBeDisabled();
 
-    // Pick RONIN as CPU and verify FIGHT! unlocks
-    fireEvent.click(screen.getByRole('option', { name: /ronin/i }));
+    // Pick LENNOX as CPU and verify FIGHT! unlocks
+    fireEvent.click(screen.getByRole('option', { name: /lennox/i }));
     expect(screen.getByRole('button', { name: /fight!/i })).toBeInTheDocument();
 
     const saved = JSON.parse(window.localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}');
     expect(saved.playerSkinId).toBe('02');
     expect(saved.cpuSkinId).toBe('06');
 
-    // Reloading restores P1 cursor on RED SPIKE and saved CPU on RONIN after P1 locks in
+    // Reloading restores P1 cursor on CANELO and saved CPU on LENNOX after P1 locks in
     unmount();
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /press start/i }));
     fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
-    expect(screen.getByRole('option', { name: /red spike/i })).toHaveAttribute(
+    expect(screen.getByRole('option', { name: /canelo/i })).toHaveAttribute(
       'aria-selected',
       'true',
     );
     fireEvent.click(screen.getByRole('button', { name: /lock p1 fighter/i }));
-    expect(screen.getByRole('option', { name: /ronin/i })).toHaveAttribute(
+    expect(screen.getByRole('option', { name: /lennox/i })).toHaveAttribute(
       'aria-selected',
       'true',
     );
@@ -494,26 +494,26 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
       fireEvent.click(screen.getByRole('button', { name: /press start/i }));
       fireEvent.click(screen.getByRole('menuitem', { name: /1p vs cpu/i }));
 
-      // Step 1: First tap on RED SPIKE highlights it & displays SELECT over its avatar without locking P1
-      const redSpike = screen.getByRole('option', { name: /red spike/i });
-      fireEvent.click(redSpike);
+      // Step 1: First tap on CANELO highlights it & displays SELECT over its avatar without locking P1
+      const canelo = screen.getByRole('option', { name: /canelo/i });
+      fireEvent.click(canelo);
       expect(screen.getByRole('heading', { name: /select your fighter/i })).toBeInTheDocument();
-      expect(redSpike).toHaveTextContent(/SELECT/i);
-      expect(redSpike).not.toBeDisabled();
+      expect(canelo).toHaveTextContent(/SELECT/i);
+      expect(canelo).not.toBeDisabled();
 
-      // Second tap on RED SPIKE confirms P1 and moves to Step 2 (CPU pick)
-      fireEvent.click(redSpike);
+      // Second tap on CANELO confirms P1 and moves to Step 2 (CPU pick)
+      fireEvent.click(canelo);
       expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
-      expect(redSpike).toBeDisabled();
+      expect(canelo).toBeDisabled();
 
-      // Step 2: First tap on RONIN highlights it & displays SELECT without locking CPU yet
-      const ronin = screen.getByRole('option', { name: /ronin/i });
-      fireEvent.click(ronin);
+      // Step 2: First tap on LENNOX highlights it & displays SELECT without locking CPU yet
+      const lennox = screen.getByRole('option', { name: /lennox/i });
+      fireEvent.click(lennox);
       expect(screen.getByRole('heading', { name: /select cpu fighter/i })).toBeInTheDocument();
-      expect(ronin).toHaveTextContent(/SELECT/i);
+      expect(lennox).toHaveTextContent(/SELECT/i);
 
-      // Second tap on RONIN confirms CPU and unlocks FIGHT!
-      fireEvent.click(ronin);
+      // Second tap on LENNOX confirms CPU and unlocks FIGHT!
+      fireEvent.click(lennox);
       expect(screen.getByRole('button', { name: /fight!/i })).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();

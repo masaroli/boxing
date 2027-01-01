@@ -1,7 +1,12 @@
 // Crisp nearest-neighbor 16-bit pixel-art Canvas components for UI screens.
 
 import { useEffect, useRef } from 'react';
-import { AVATAR_SIZE, drawBoxerAvatar } from '../art/boxerAvatar';
+import {
+  AVATAR_SIZE,
+  type AvatarBgMode,
+  type AvatarExpression,
+  drawBoxerAvatar,
+} from '../art/boxerAvatar';
 import { Frame, hex } from '../art/frame';
 import { drawPixelTextCentered } from '../art/pixelFont';
 import type { BoxerCosmetic } from '../art/skins';
@@ -9,16 +14,18 @@ import { drawSoundIcon, SOUND_ICON_H, SOUND_ICON_W } from '../art/uiIcons';
 
 export interface BoxerAvatarCanvasProps {
   readonly skin: BoxerCosmetic;
+  readonly expression?: AvatarExpression;
   readonly facing?: 1 | -1;
-  readonly bgMode: 'tile' | 'hero';
+  readonly bgMode?: AvatarBgMode;
   readonly animate?: boolean;
   readonly className?: string;
 }
 
 export function BoxerAvatarCanvas({
   skin,
+  expression = 'idle',
   facing = 1,
-  bgMode,
+  bgMode = 'flag',
   animate = false,
   className = '',
 }: BoxerAvatarCanvasProps) {
@@ -33,18 +40,20 @@ export function BoxerAvatarCanvas({
     let rafId = 0;
 
     const paint = (nowMs: number) => {
-      let bobOffsetY = 0;
-      let gloveOffsetY = 0;
+      let bobOffsetY: number | undefined;
+      let gloveOffsetY: number | undefined;
       if (animate) {
         const t = nowMs / 1000;
         const wave = Math.sin(t * 7.2);
         bobOffsetY = wave > 0.35 ? -2 : wave > -0.35 ? -1 : 0;
         const gloveWave = Math.sin(t * 7.2 - 0.65);
-        gloveOffsetY = gloveWave > 0.3 ? -2 : gloveWave > -0.4 ? -1 : 0;
+        const baseGloveY = expression === 'taunt' ? -2 : expression === 'defeat' ? 1 : 0;
+        gloveOffsetY = baseGloveY + (gloveWave > 0.3 ? -2 : gloveWave > -0.4 ? -1 : 0);
       }
 
       drawBoxerAvatar(frame, {
         skin,
+        expression,
         facing,
         bgMode,
         bobOffsetY,
@@ -64,7 +73,7 @@ export function BoxerAvatarCanvas({
 
     paint(0);
     return undefined;
-  }, [skin, facing, bgMode, animate]);
+  }, [skin, expression, facing, bgMode, animate]);
 
   return (
     <canvas

@@ -1,15 +1,25 @@
-// Hand-crafted 48x48 16-bit SNES-style front-3/4 boxer avatars for Screen 2 (Character Select).
-// Unified silhouette matrices with centered eyes looking at the user and wrapless bottom-cropped gloves.
+// Hand-crafted 48x48 16-bit SNES-style front-3/4 World Circuit boxer avatars.
+// Supports 6 caricature face archetypes across 3 expressions ('idle' | 'taunt' | 'defeat')
+// over darkened country flag backdrops, legacy tile gradients, or transparent backgrounds.
 
+import { drawFlagBackdrop } from './countryFlags';
 import { type Color, Frame, hex, mix } from './frame';
-import { type BoxerCosmetic, type HairStyle, HEADBAND_RAMP } from './skins';
+import {
+  type BoxerCosmetic,
+  type FaceArchetype,
+  type HairStyle,
+} from './skins';
 
 export const AVATAR_SIZE = 48;
 
+export type AvatarExpression = 'idle' | 'taunt' | 'defeat';
+export type AvatarBgMode = 'tile' | 'hero' | 'flag' | 'transparent';
+
 export interface DrawAvatarOptions {
   readonly skin: BoxerCosmetic;
+  readonly expression?: AvatarExpression;
   readonly facing?: 1 | -1;
-  readonly bgMode: 'tile' | 'hero';
+  readonly bgMode?: AvatarBgMode;
   readonly bobOffsetY?: number;
   readonly gloveOffsetY?: number;
 }
@@ -39,148 +49,23 @@ const BODY_TORSO: readonly string[] = [
   '..aabbbccccccbbbbccccccccbbbbccccccbbbbaa...',
 ];
 
-const HEAD_BASE: readonly string[] = [
-  '......bbbbbbbb......',
-  '....bbccccccccbb....',
-  '...bcddddddddddcb...',
-  '..bcdddeeeeeedddcb..',
-  '..bcddeeeeeeeeddcb..',
-  '..bcdddeeeeeedddcb..',
-  '..bcddddddddddddcb..',
-  '.bbckkkkddddkkkkcbb.',
-  'bcbdWkkWdcedWkkWdcb.',
-  'bcbdWkkWdcedWkkWdcb.',
-  'bcbddddddeeddddddcb.',
-  'bcbdccccdeedccccdcb.',
-  '.bbcddddcbbcdeddcbb.',
-  '..bcddddddddddddcb..',
-  '..bcdddccccccdddcb..',
-  '...bcddckkkkddccb...',
-  '...bbcdddeedddcbb...',
-  '....bbccddddccbb....',
-  '......bbbbbbbb......',
-];
-
-const HAIR_OVERLAYS: Record<
-  HairStyle,
-  { readonly ox: number; readonly oy: number; readonly rows: readonly string[] }
-> = {
-  buzz: {
-    ox: 1,
-    oy: -2,
-    rows: [
-      '.....qqrrrrqq.....',
-      '...qqrrssssrrqq...',
-      '..pqrrrrrrrrrrqp..',
-      '.ppqrrrrrrrrrrqpp.',
-      '.ppqqqqqqqqqqqqpp.',
-      '.pppqqqqqqqqqqppp.',
-      '.pp............pp.',
-      '.p..............p.',
-    ],
-  },
-  mohawk: {
-    ox: 5,
-    oy: -9,
-    rows: [
-      '....rrs...',
-      '...rrssr..',
-      '..qrrssrq.',
-      '..qrrssrq.',
-      '.pqrrssrq.',
-      '.pqrssrrq.',
-      '.pqrssrrp.',
-      '.pqrrrrqp.',
-      '..pqqrqp..',
-      '..ppqqpp..',
-      '...pppp...',
-    ],
-  },
-  curly: {
-    ox: -1,
-    oy: -5,
-    rows: [
-      '.....pqqp..pqqp.....',
-      '...pqrrsqpqrrsqp....',
-      '..pqrsrrqpqrsrrqp...',
-      '.pqrssrrqrrssrrqp...',
-      '.pqqrrqqrsrrqrrqqp..',
-      'pqrssrrqrrqqrrsrqp..',
-      'pqqrrqqp....pqqrqqp.',
-      'pqqrqp........pqqqp.',
-      '.ppqp..........ppp..',
-      '.ppp................',
-    ],
-  },
-  slick: {
-    ox: 0,
-    oy: -4,
-    rows: [
-      '.....qqrrrrrrqq.....',
-      '...qqrrssssssrrqq...',
-      '..qrrssrrrrrrssrrq..',
-      '.pqrrrrrrrrrrrrrrqp.',
-      '.pqqqqrrrrrrqqqqqqp.',
-      '.ppqqqqqqqqqqqqqqpp.',
-      '.ppp............ppp.',
-      '.pp..............p..',
-    ],
-  },
-  locs: {
-    ox: -1,
-    oy: -4,
-    rows: [
-      '.....qqrrrrqq.....',
-      '...qqrrssssrrqq...',
-      '..pqrrqqrrqqrrqp..',
-      '.pqrqqpqrqqpqrqqp.',
-      'pqsqpqqrqqrqqpqsqp',
-      'pqrp..pqqqqp..pqrp',
-      'pqsp..........pqsp',
-      'pqrp..........pqrp',
-      'pqsp..........pqsp',
-      'pqrp..........pqrp',
-      'pqsp..........pqqp',
-      'pqrp...........pp.',
-      'pqsp..............',
-      '.pp...............',
-    ],
-  },
-  headband: {
-    ox: -4,
-    oy: -4,
-    rows: [
-      '........qqrrrrqq........',
-      '......qqrrssssrrqq......',
-      '.....pqrrrrrrrrrrqp.....',
-      '.....pqrrqqrrqqrrqp.....',
-      '....hHHHHHHHHHHHHHHh....',
-      '..hHHJJJJJJJJJJJJJJHh...',
-      'hHHJJHHHHHHHHHHHHHHHh...',
-      'hh..hHHHHHHHHHHHHHHh....',
-      '.hHHh..............h....',
-      'hh......................',
-    ],
-  },
-};
-
 const GLOVE_LEFT: readonly string[] = [
   '.....xxxxxxxx.....',
   '...xxyyyyyyyyxx...',
   '..xyyyzzzzzzyyyx..',
   '.xxyyzzzzzzzzyyxx.',
   '.xyyzzzzzzzyyyyyx.',
-  'xxyyzzzzyyyyyyyyxx',
-  'xxyyyyyyyyyyyyyyxx',
-  'xxyyyyyyyyyyxyyyxx',
+  'xxyyzzzzzzyyyyyyxx',
+  'xxyyyyyyyyyyywwxxx',
+  'xxyyyyyyyyyywxyyxx',
   'xxyyyyyyyyywxyyyxx',
   'xxyyyyyyyywxyyyyxx',
-  'xxyyyyyyywxyyyyyxx',
-  'xxxyyyyywxyyyyyyxx',
-  '.xxyyyyywxyyyyyxx.',
-  '.xwxyyywwxyyyyxxx.',
-  '.xwwxxxxwxyyyxxxx.',
-  '..wwxxxxwwxxxxxx..',
+  'xxyyyyyyyywxyyyyxx',
+  'xxyyyyyyyywxyyyyxx',
+  '.xxyyyyyyywxyyyxx.',
+  '.xxyyyyyyywwxyyxx.',
+  '.xxxyyyyyxxwxxxxx.',
+  '..xwwxxxxwwwxxxx..',
   '..wwwxxxxxxxxwww..',
   '...wwwwwwwwwwww...',
 ];
@@ -191,37 +76,616 @@ const GLOVE_RIGHT: readonly string[] = [
   '..xyyyzzzzzzyyyx..',
   '.xxyyzzzzzzzzyyxx.',
   '.xyyyyyzzzzzzzyyx.',
-  'xxyyyyyyyyzzzzyyxx',
-  'xxyyyyyyyyyyyyyyxx',
-  'xxyyyxyyyyyyyyyyxx',
+  'xxyyyyyyzzzzzzyyxx',
+  'xxxwwyyyyyyyyyyyxx',
+  'xxyyxwyyyyyyyyyyxx',
   'xxyyyxwyyyyyyyyyxx',
   'xxyyyyxwyyyyyyyyxx',
-  'xxyyyyyxwyyyyyyyxx',
-  'xxyyyyyyxwyyyyyxxx',
-  '.xxyyyyyxwyyyyyxx.',
-  '.xxxyyyyxwwyyyxwx.',
-  '.xxxxyyyxwxxxxwwx.',
-  '..xxxxxxwwxxxxww..',
+  'xxyyyyxwyyyyyyyyxx',
+  'xxyyyyxwyyyyyyyyxx',
+  '.xxyyyxwyyyyyyyxx.',
+  '.xxyyxwwyyyyyyyxx.',
+  '.xxxxxwxxyyyyyxxx.',
+  '..xxxxwwwxxxxwwx..',
   '..wwwxxxxxxxxwww..',
   '...wwwwwwwwwwww...',
 ];
 
+interface HeadExpressionDef {
+  readonly ox: number;
+  readonly oy: number;
+  readonly idle: readonly string[];
+  readonly taunt: readonly string[];
+  readonly defeat: readonly string[];
+}
+
+const HEAD_MATRICES: Record<FaceArchetype, HeadExpressionDef> = {
+  roque: {
+    ox: 0,
+    oy: 0,
+    idle: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcdddeeeeeedddcb..',
+      '..bckkkkddddkkkkcb..',
+      '.bbcbkkkddddkkkbcb..',
+      'bcbddWkkddddkkWddcb.',
+      'bcbdddkkdceddkkddcb.',
+      'bcbdddddeeeedddddcb.',
+      '.bbcdddcdbbdcdddcbb.',
+      '.bbcddddbbbbddddcbb.',
+      '..bcddddddddddddcb..',
+      '..bcdddmmmmmmdddcb..',
+      '...bcddccccccddcb...',
+      '...bbccdddeddccbb...',
+      '....bbbccccccbbb....',
+      '......bbbbbbbb......',
+    ],
+    taunt: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcdddeeeeeekkkcb..',
+      '..bckkkkddddkddkcb..',
+      '.bbcbkkkddddkkkbcbb.',
+      'bcbddWkkddddkkWddcb.',
+      'bcbdddkkdceddkkddcb.',
+      'bcbdddddeeeedddddcb.',
+      '.bbcdddcdbbdcdddcbb.',
+      '.bbcddddbbbbddddcbb.',
+      '..bcdddddddddmTTcb..',
+      '..bcdddmmmmmmTTccb..',
+      '...bcddccccccddcb...',
+      '...bbccdddeddccbb...',
+      '....bbbccccccbbb....',
+      '......bbbbbbbb......',
+    ],
+    defeat: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcdddeeeeeedddcb..',
+      '..bckkkddddddkkkcb..',
+      '.bbuvvvvddddbkkkcb..',
+      'bcbuukkkddddWkWddcb.',
+      'bcbvvvvddceddddddcb.',
+      'bcbddddddeeedBBBBcb.',
+      '.bbcdddcdbbdBAAAABb.',
+      '.bbcddddbbbbBBBBcbb.',
+      '..bcddddddddddddcb..',
+      '..bcdddmmbbmmdddcb..',
+      '...bcddmccccmddcb...',
+      '...bbccdddeddccbb...',
+      '....bbbccccccbbb....',
+      '......bbbbbbbb......',
+    ],
+  },
+
+  canelo: {
+    ox: 0,
+    oy: 0,
+    idle: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcpqqddddddqqpcb..',
+      '..bcddpqqddqqpddcb..',
+      '.bbcWkkkddddkkkWcbb.',
+      'bcbdWiikdcedkiiWdcb.',
+      'bcbddccddceddccddcb.',
+      'bcpdddcdeeeedcddpcb.',
+      'bcpqqddddbbddddqqcb.',
+      '.ppqqrqqqqqqqqrqqpp.',
+      '.ppqrrrrrmmmrrrrqpp.',
+      '..pqqrqqmTTTmqrqqp..',
+      '..ppqqqqqqqqqqqqpp..',
+      '...ppqqqrrrrqqqpp...',
+      '....ppqqqqqqqqpp....',
+      '......pppppppp......',
+    ],
+    taunt: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcpqqddddddqqpcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcddpqqddqqpddcb..',
+      '.bbcWkkkddddkkkWcbb.',
+      'bcbdWiikdcedkiiWdcb.',
+      'bcbddccddceddccddcb.',
+      'bcpdddcdeeeedcddpcb.',
+      'bcpqqddddbbddddqqcb.',
+      '.ppqqrqqqqqqqqrqqpp.',
+      '.ppqrrrmTTTTTmrrqpp.',
+      '..pqqrqmTTTTTmrqqp..',
+      '..ppqqqqmmmmmqqqpp..',
+      '...ppqqqrrrrqqqpp...',
+      '....ppqqqqqqqqpp....',
+      '......pppppppp......',
+    ],
+    defeat: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcpqqddddddqqpcb..',
+      '..bcddpqqddqqpddcb..',
+      '.bbckWkkddddvvvvcb..',
+      'bcbdWkWkdceduukkdcb.',
+      'bcbdvvvddcedvvvvvcb.',
+      'bcpnvvdcdeeeedvvpcb.',
+      'bcpqqddddbbddddqqcb.',
+      '.ppqqrqqqqqqqqrqqpp.',
+      '.ppqrrrmTmTmTmrrqpp.',
+      '..pqqrqmmtmtmmrqqp..',
+      '..ppqqqqqqqqqqqqpp..',
+      '...ppqqqrrrrqqqpp...',
+      '....ppqqqqqqqqpp....',
+      '......pppppppp......',
+    ],
+  },
+
+  cassius: {
+    ox: 0,
+    oy: 0,
+    idle: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bckkkkdeeeeeedcb..',
+      '..bcdddddeeeekkkcb..',
+      '..bcddddddddddddcb..',
+      '.bbcWkkkddddkkkWcbb.',
+      'bcbdWkkWdcedWkkWdcb.',
+      'bcbddddddeeddddddcb.',
+      'bcbdcccdeeeedcccdcb.',
+      '.bbcdddcbbbbdcddcbb.',
+      '.bbcddddddddddddcbb.',
+      '..bcddddmmmmTTddcb..',
+      '..bcdddmTTTTmdddcb..',
+      '...bcdddmmmmddccb...',
+      '...bbcdddeedddcbb...',
+      '....bbccddddccbb....',
+      '......bbbbbbbb......',
+    ],
+    taunt: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bckkkkddddkkkkcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcddddddddddddcb..',
+      '.bbcWkkkddddkkkWcbb.',
+      'bcbdWkkWdcedWkkWdcb.',
+      'bcbddddddeeddddddcb.',
+      'bcbdcccdeeeedcccdcb.',
+      '.bbcdddcbbbbdcddcbb.',
+      '.bbcddmTTTTTTmddcbb.',
+      '..bcddmttttttmddcb..',
+      '..bcddmTTTTTTmddcb..',
+      '...bcddmmmmmmcccb...',
+      '...bbcdddeedddcbb...',
+      '....bbccddddccbb....',
+      '......bbbbbbbb......',
+    ],
+    defeat: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bckkkddddddkkkcb..',
+      '..bcddddddddddddcb..',
+      '.bbckWkkddddkkWkcbb.',
+      'bcbdWkWkdcedkWkWdcb.',
+      'bcbuuvvvdeeddddddcb.',
+      'bcbvvvvdeeeedcccdcb.',
+      '.bbcuuvcbbbbdcddcbb.',
+      '.bbcddddddddddddcbb.',
+      '..bcddddmmmmddddcb..',
+      '..bcddddmttmddddcb..',
+      '...bcdddmmmmddccb...',
+      '...bbcdddeedddcbb...',
+      '....bbccddddccbb....',
+      '......bbbbbbbb......',
+    ],
+  },
+
+  ivan: {
+    ox: 0,
+    oy: 0,
+    idle: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcnnnnddddddddcb..',
+      '..bckkknkkkkkdkkcb..',
+      '.bbcbbbbddndbbbbcb..',
+      'bcbdiikbdcedbkiidcb.',
+      'bcbddddddeeddddddcb.',
+      'bcbdddcddeeedcddcb..',
+      'bcbdccccbbbbccccdcb.',
+      'bcbcddddddddddddcbc.',
+      'bcbcddmmmmmmmmddcbc.',
+      'bbbcddddddddddddcbb.',
+      '.bbcdddccccccdddcbb.',
+      '.bbcccdddeedddcccbb.',
+      '..bbbccddddddccbbb..',
+      '....bbbbbbbbbbbb....',
+    ],
+    taunt: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcnkkddddddkkncb..',
+      '..bcddnkkddkkdddcb..',
+      '.bbcbbbbddndbbbbcb..',
+      'bcbdiikbdcedbkiidcb.',
+      'bcbddddddeeddddddcb.',
+      'bcbdddcddeeedcddcb..',
+      'bcbdccccbbbbccccdcb.',
+      'bcbcddddddddddddcbc.',
+      'bcbcddmTmTmTmTddcbc.',
+      'bbbcddmmmmmmmmddcbbb',
+      '.bbcdddccccccdddcbb.',
+      '.bbcccdddeedddcccbb.',
+      '..bbbccddddddccbbb..',
+      '....bbbbbbbbbbbb....',
+    ],
+    defeat: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '.Ebcddeeeeeeeeddcb..',
+      '.Dbcnnnnddddddddcb..',
+      '..bcuuvnkkkkkdkkcb..',
+      '.bbcvvvvddndbkkkcb..',
+      'bcbuukkkdcedbWkkdcb.',
+      'bcbvvvvddceddddddcb.',
+      'bcbdddcddeeedcddcb..',
+      'bcbdccccbbbbccccdcb.',
+      'bcbcddddddddddddcbc.',
+      'bcbcddddmmmmmmddcbc.',
+      'bbbcdddmmttttmmccbb.',
+      '.bbcdddccccccdddcbb.',
+      '.bbcccdddeedddcccbb.',
+      '..bbbccddddddccbbb..',
+      '....bbbbbbbbbbbb....',
+    ],
+  },
+
+  paco: {
+    ox: 0,
+    oy: 0,
+    idle: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bckkkddddddkkkcb..',
+      '..bckddkddddkddkcb..',
+      '.bbcbbbbddddbbbbcbb.',
+      'bcbdWkkWdcedWkkWdcb.',
+      'bcbddddddeeddddddcb.',
+      'bcbdcccdeeeedcccdcb.',
+      '.bbcdddkkkkkkdddcbb.',
+      '.bbcdkdkbbbbkdkdcbb.',
+      '..bcddddmmTTTdddcb..',
+      '..bcdddmmmmmmdddcb..',
+      '...bcdddccccddccb...',
+      '...bbcdddeedddcbb...',
+      '....bbccddddccbb....',
+      '......bbbbbbbb......',
+    ],
+    taunt: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bckkkddddddkkkcb..',
+      '..bcddddddddddddcb..',
+      '..bcddddddddkddkcb..',
+      '.bbckkkkddddbbbbcbb.',
+      'bcbdbbbbddcedWkkWdcb',
+      'bcbddddddeeddddddcb.',
+      'bcbdcccdeeeedcccdcb.',
+      '.bbcdddkkkkkkdddcbb.',
+      '.bbcdkdkbbbbkdkdcbb.',
+      '..bcdddmTTTTTmddcb..',
+      '..bcddddmmmmmmddcb..',
+      '...bcdddccccddccb...',
+      '...bbcdddeedddcbb...',
+      '....bbccddddccbb....',
+      '......bbbbbbbb......',
+    ],
+    defeat: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bckkkddddddkkkcb..',
+      '..bcddddddddddddcb..',
+      '.bbcWkkkddddvvvvcb..',
+      'bcbdWkkWBBBBuukkdcb.',
+      'bcbdddddAAAAvvvvvcb.',
+      'bcbdccccBBBBdvvvcb..',
+      '.bbcdddkkkkkkdddcbb.',
+      '.bbcdkdkbbbbkdkdcbb.',
+      '..bcddddmmttmmddcb..',
+      '..bcdddmmbbbbmddcb..',
+      '...bcdddccccddccb...',
+      '...bbcdddeedddcbb...',
+      '....bbccddddccbb....',
+      '......bbbbbbbb......',
+    ],
+  },
+
+  lennox: {
+    ox: 0,
+    oy: 0,
+    idle: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bckkkkddddkkkkcb..',
+      '..bcbbbbddddbbbbcb..',
+      '.bbcWkkWddddWkkWcbb.',
+      'bcbdWkkWdcedWkkWdcb.',
+      'bcbddddddeeddddddcb.',
+      'bcbdcccdeeeedcccdcb.',
+      '.bbcdddcdbbdcdddcbb.',
+      '.bbcdddppppppdddcbb.',
+      'bbcddddmTTTTmddddcbb',
+      'bbccddpqqqqqqpddccbb',
+      '.bbccdpqmmmmqpddcbb.',
+      '..bbccpqqqqqqpccbb..',
+      '...bbbppppppppbbb...',
+      '......pppppppp......',
+    ],
+    taunt: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bckkkkddddkkkkcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bcbbbbddddbbbbcb..',
+      '.bbcWkkWddddWkkWcbb.',
+      'bcbdWkkWdcedWkkWdcb.',
+      'bcbddddddeeddddddcb.',
+      'bcbdcccdeeeedcccdcb.',
+      '.bbcdddcdbbdcdddcbb.',
+      '.bbcddppppppppddcbb.',
+      'bbcddpmTTTTTTmpddcbb',
+      'bbccdpTTTTTTTTpddcbb',
+      '.bbccdpqmmmmqpddcbb.',
+      '..bbccpqqqqqqpccbb..',
+      '...bbbppppppppbbb...',
+      '......pppppppp......',
+    ],
+    defeat: [
+      '......bbbbbbbb......',
+      '....bbccccccccbb....',
+      '...bcddddddddddcb...',
+      '..bcdddeeeeeedddcb..',
+      '..bcddeeeeeeeeddcb..',
+      '..bckkkkddddkkkkcb..',
+      '.bbuvvvvddddbbbbcb..',
+      'bcbuukkkddddbkkbcbb.',
+      'bcbvvvvddcedWkkWdcb.',
+      'bcbddddddeeddddddcb.',
+      'bcbdcccdeeeedcccdcb.',
+      '.bbcdddcdbbdcdddcbb.',
+      '.bbcdddppppppdddcbb.',
+      'bbcddddmmnBBBddddcbb',
+      'bbccddpqqAAAApddccbb',
+      '.bbccdpqmBBBBpddcbb.',
+      '..bbccpqqqqqqpccbb..',
+      '...bbbppppppppbbb...',
+      '......pppppppp......',
+    ],
+  },
+};
+
+interface HairLayer {
+  readonly ox: number;
+  readonly oy: number;
+  readonly rows: readonly string[];
+}
+
+interface HairOverlayDef {
+  readonly idle: HairLayer;
+  readonly defeat?: HairLayer;
+}
+
+const HAIR_OVERLAYS: Record<HairStyle, HairOverlayDef> = {
+  mopTop: {
+    idle: {
+      ox: -1,
+      oy: -6,
+      rows: [
+        '......pqqqqqqp......',
+        '....pqqrrrrrrqqp....',
+        '...pqrrssssssrrqp...',
+        '..pqrrrrrrrrrrrrqp..',
+        '.ppqrrrrrrrrrrrrqpp.',
+        '.ppqrrqqrrrrrrrrqpp.',
+        'pppqrrqrrqqqqqqqqppp',
+        'pppqrrqqqqqqqqqqqppp',
+        'pppqqqq..qqqq..qqppp',
+        'ppqqq...........qqqp',
+        'ppqq.............qqp',
+        'pqp...............qp',
+        'pp.................p',
+      ],
+    },
+    defeat: {
+      ox: -1,
+      oy: -6,
+      rows: [
+        '......pqqqqqqp......',
+        '....pqqrrrrrrqqp....',
+        '...pqrrssssssrrqp...',
+        '..pqrrrrrrrrrrrrqp..',
+        '.ppqrrrrrrrrrrrrqpp.',
+        '.ppqrrqqrrrrrrrrqpp.',
+        'pppqrrqrrqq.qqqqqppp',
+        'pppqrrq.qqq.q..qqppp',
+        'pppqqq...q......qppp',
+        'ppqqq...........qqqp',
+        'ppqq.............qqp',
+        'pqp...............qp',
+        'pp.................p',
+      ],
+    },
+  },
+
+  gingerCrop: {
+    idle: {
+      ox: 0,
+      oy: -6,
+      rows: [
+        '.....pqqqrrqqp......',
+        '...pqqrrssssrrqqp...',
+        '..pqrrssrrrrssrrqp..',
+        '.pqrrrrrrrrrrrrrrqp.',
+        '.pqqqqrrrrssrrrrqqp.',
+        '.ppqqqqqqrrrrqqqqpp.',
+        '.ppp............ppp.',
+        '.pp..............pp.',
+        '.p................p.',
+      ],
+    },
+  },
+
+  fade: {
+    idle: {
+      ox: 0,
+      oy: -5,
+      rows: [
+        '....pqqqqqqqqqqp....',
+        '...pqrrrrrrrrrrqp...',
+        '..pqrrssssssssrrqp..',
+        '..pqrrrrrrrrrrrrqp..',
+        '..pqqqqqqqqqqqqqqp..',
+        '..pp............pp..',
+        '..p..............p..',
+      ],
+    },
+  },
+
+  flattop: {
+    idle: {
+      ox: 1,
+      oy: -7,
+      rows: [
+        '.ssssssssssssssss.',
+        '.rrrrrrrrrrrrrrrr.',
+        '.rrrrrrrrrrrrrrrr.',
+        '.qqqqrrrrrrrrqqqq.',
+        '.qqqqqqqqqqqqqqqq.',
+        '.ppppqqqqqqqqpppp.',
+        '.ppp..........ppp.',
+        '.pp............pp.',
+      ],
+    },
+  },
+
+  slick: {
+    idle: {
+      ox: 0,
+      oy: -5,
+      rows: [
+        '.....pqqssssqqp.....',
+        '...pqrrssssssrrqp...',
+        '..pqrrssrrrrssrrqp..',
+        '.pqrrrrrrrrrrrrrrqp.',
+        '.pqqqqqssssssqqqqqp.',
+        '.ppqqqqqqqqqqqqqqpp.',
+        '.ppp............ppp.',
+        '.pp..............pp.',
+      ],
+    },
+    defeat: {
+      ox: 0,
+      oy: -5,
+      rows: [
+        '.....pqqssssqqp.....',
+        '...pqrrssssssrrqp...',
+        '..pqrrssrrrrssrrqp..',
+        '.pqrrrrrrrrrrrrrrqp.',
+        '.pqqqqqss.sssqqqqqp.',
+        '.ppqqqqq.rqqqqqqqpp.',
+        '.ppp......rq....ppp.',
+        '.pp........p.....pp.',
+      ],
+    },
+  },
+
+  locs: {
+    idle: {
+      ox: -2,
+      oy: -5,
+      rows: [
+        '......pqqqqqqqqp......',
+        '....pqrrssssssrrqp....',
+        '...pqrrqqrrrrqqrrqp...',
+        '..pqrqqpqrqqrqpqqrqp..',
+        '.pqrqpqqrqqqqrqqpqrqp.',
+        '.pqrp..pqqqqqqp..pqrp.',
+        'pqsqp............pqsqp',
+        'pqrqp............pqrqp',
+        'pqsqp............pqsqp',
+        'pqrqp............pqrqp',
+        'pqsqp............pqsqp',
+        'pqrqp............pqrqp',
+        'pqsqp............pqsqp',
+        'pqrqp............pqrqp',
+        'pqsqp............pqsqp',
+        '.pqrp............pqrp.',
+        '.pqp..............pqp.',
+        '..p................p..',
+      ],
+    },
+  },
+};
+
 const OUT_SKIN = 'O'.charCodeAt(0);
 const OUT_HAIR = 'P'.charCodeAt(0);
 const OUT_GLOVE = 'G'.charCodeAt(0);
-const OUT_BAND = 'B'.charCodeAt(0);
 
 const paletteCache = new Map<string, Uint32Array>();
 
 function getPalette(skin: BoxerCosmetic): Uint32Array {
-  const key = `${skin.id}:${skin.skinTone[2]}:${skin.hairColor[2]}:${skin.gloveColor[2]}`;
+  const key = `${skin.id}:${skin.skinTone[2]}:${skin.hairColor[2]}:${skin.gloveColor[2]}:${skin.eyeHex}`;
   const cached = paletteCache.get(key);
   if (cached) return cached;
 
   const s = skin.skinTone.map(hex);
   const h = skin.hairColor.map(hex);
   const g = skin.gloveColor.map(hex);
-  const b = HEADBAND_RAMP.map(hex);
   const p = new Uint32Array(128);
   const put = (ch: string, col: Color) => {
     p[ch.charCodeAt(0)] = col;
@@ -243,17 +707,24 @@ function getPalette(skin: BoxerCosmetic): Uint32Array {
   put('y', g[3]);
   put('z', g[4]);
 
-  put('h', b[1]);
-  put('H', b[2]);
-  put('J', b[3]);
-
   put('W', hex('#f8fafc'));
   put('k', hex('#0b0810'));
+  put('i', hex(skin.eyeHex));
+  put('T', hex('#f1f5f9'));
+  put('m', hex('#3b0f18'));
+  put('t', hex('#991b2e'));
+
+  put('u', hex('#4c1d57'));
+  put('v', hex('#7e2268'));
+  put('n', hex('#c83e54'));
+  put('A', hex('#f8ebd2'));
+  put('B', hex('#b89468'));
+  put('D', hex('#38bdf8'));
+  put('E', hex('#e0f2fe'));
 
   put('O', s[0]);
   put('P', h[0]);
   put('G', g[0]);
-  put('B', b[0]);
 
   paletteCache.set(key, p);
   return p;
@@ -317,7 +788,10 @@ function getTileBg(): Frame {
     const t = y / (AVATAR_SIZE - 1);
     const base = t < 0.55 ? mix(topC, midC, t / 0.55) : mix(midC, botC, (t - 0.55) / 0.45);
     for (let x = 0; x < AVATAR_SIZE; x++) {
-      const edge = Math.hypot((x - AVATAR_SIZE / 2) / (AVATAR_SIZE * 0.65), (y - AVATAR_SIZE / 2) / (AVATAR_SIZE * 0.65));
+      const edge = Math.hypot(
+        (x - AVATAR_SIZE / 2) / (AVATAR_SIZE * 0.65),
+        (y - AVATAR_SIZE / 2) / (AVATAR_SIZE * 0.65),
+      );
       const vig = edge > 0.7 ? mix(base, darkVig, Math.min(0.45, (edge - 0.7) * 0.8)) : base;
       bg.set(x, y, vig);
     }
@@ -326,15 +800,24 @@ function getTileBg(): Frame {
   return bg;
 }
 
+/** Paint a 48x48 front-3/4 boxer portrait into the target Frame. */
 export function drawBoxerAvatar(frame: Frame, options: DrawAvatarOptions): void {
   const w = AVATAR_SIZE;
   const h = AVATAR_SIZE;
+  const expression = options.expression ?? 'idle';
   const facing = options.facing ?? 1;
-  const bobY = Math.round(options.bobOffsetY ?? 0);
-  const gloveBobY = Math.round(options.gloveOffsetY ?? bobY);
+  const bgMode = options.bgMode ?? 'flag';
+  const exprBobY = expression === 'defeat' ? 1 : 0;
+  const exprGloveY = expression === 'taunt' ? -2 : expression === 'defeat' ? 1 : 0;
+  const bobY = Math.round(options.bobOffsetY ?? exprBobY);
+  const gloveBobY = Math.round(
+    options.gloveOffsetY ?? (options.bobOffsetY !== undefined ? options.bobOffsetY : exprGloveY),
+  );
   const pal = getPalette(options.skin);
 
-  if (options.bgMode === 'tile') {
+  if (bgMode === 'flag') {
+    drawFlagBackdrop(frame, options.skin.countryCode);
+  } else if (bgMode === 'tile') {
     frame.copyFrom(getTileBg());
   } else {
     frame.fill(0);
@@ -344,15 +827,17 @@ export function drawBoxerAvatar(frame: Frame, options: DrawAvatarOptions): void 
 
   stampWithOutline(idxBuf, collectMatrix(BODY_TORSO, 2, 27 + bobY), OUT_SKIN);
 
-  const headX = 14;
-  const headY = 10 + bobY;
-  stampWithOutline(idxBuf, collectMatrix(HEAD_BASE, headX, headY), OUT_SKIN);
+  const arch = HEAD_MATRICES[options.skin.faceArchetype];
+  const headX = 14 + arch.ox;
+  const headY = 10 + arch.oy + bobY;
+  stampWithOutline(idxBuf, collectMatrix(arch[expression], headX, headY), OUT_SKIN);
 
-  const hair = HAIR_OVERLAYS[options.skin.hairStyle];
+  const hairDef = HAIR_OVERLAYS[options.skin.hairStyle];
+  const hairLayer = expression === 'defeat' && hairDef.defeat ? hairDef.defeat : hairDef.idle;
   stampWithOutline(
     idxBuf,
-    collectMatrix(hair.rows, headX + hair.ox, headY + hair.oy),
-    options.skin.hairStyle === 'headband' ? OUT_BAND : OUT_HAIR,
+    collectMatrix(hairLayer.rows, headX + hairLayer.ox, headY + hairLayer.oy),
+    OUT_HAIR,
   );
 
   stampWithOutline(idxBuf, collectMatrix(GLOVE_LEFT, 5, 34 + gloveBobY), OUT_GLOVE);
