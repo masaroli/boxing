@@ -7,9 +7,10 @@ import {
   type AvatarExpression,
   drawBoxerAvatar,
 } from '../art/boxerAvatar';
+import { drawFlagBackdrop } from '../art/countryFlags';
 import { Frame, hex } from '../art/frame';
 import { drawPixelTextCentered } from '../art/pixelFont';
-import type { BoxerCosmetic } from '../art/skins';
+import type { BoxerCosmetic, CountryCode } from '../art/skins';
 import { drawSoundIcon, SOUND_ICON_H, SOUND_ICON_W } from '../art/uiIcons';
 
 export interface BoxerAvatarCanvasProps {
@@ -79,6 +80,50 @@ export function BoxerAvatarCanvas({
       ref={canvasRef}
       width={AVATAR_SIZE}
       height={AVATAR_SIZE}
+      data-expression={expression}
+      data-country={skin.countryCode}
+      data-bg-mode={bgMode}
+      className={`pixel-canvas ${className}`.trim()}
+    />
+  );
+}
+
+export interface CountryFlagBackdropCanvasProps {
+  readonly countryCode: CountryCode;
+  readonly width?: number;
+  readonly height?: number;
+  readonly className?: string;
+  readonly testId?: string;
+}
+
+/** Renders a darkened, Bayer-dithered 16-bit pixel country flag backdrop into a crisp canvas. */
+export function CountryFlagBackdropCanvas({
+  countryCode,
+  width = 96,
+  height = 48,
+  className = '',
+  testId,
+}: CountryFlagBackdropCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+
+    const frame = new Frame(width, height);
+    drawFlagBackdrop(frame, countryCode);
+    frame.present(ctx);
+  }, [countryCode, width, height]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={width}
+      height={height}
+      data-country={countryCode}
+      data-testid={testId}
+      aria-hidden="true"
       className={`pixel-canvas ${className}`.trim()}
     />
   );

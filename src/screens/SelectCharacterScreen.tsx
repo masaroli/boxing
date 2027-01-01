@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ROSTER, type BoxerCosmetic } from '../art/skins';
 import type { SfxId } from '../audio/soundEngine';
+import { HeroFighterContent, HeroFlagSplit } from '../components/CharacterSelectHero';
 import { BoxerAvatarCanvas, SoundIconCanvas, VsPixelCanvas } from '../components/PixelCanvases';
 
 type SelectStep = 'p1' | 'cpu' | 'ready';
@@ -203,6 +204,10 @@ export function SelectCharacterScreen({
     <section className="select-screen">
       {/* Stand-out borderless Hero VS matchup on top */}
       <div className="hero-matchup">
+        <HeroFlagSplit
+          leftCountryCode={displayedP1.countryCode}
+          rightCountryCode={displayedCpu?.countryCode ?? null}
+        />
         <div className="hero-spotlights" aria-hidden="true" />
         <button
           type="button"
@@ -217,20 +222,12 @@ export function SelectCharacterScreen({
 
         <button
           type="button"
+          data-testid="solo-hero-left"
           className={`hero-corner hero-corner--p1${step === 'p1' ? ' hero-corner--picking' : ''}`}
           onClick={goBackToP1}
           title="Click to change Player 1 fighter"
         >
-          <strong className="hero-name hero-name--p1">{displayedP1.name}</strong>
-          <div className="hero-avatar-wrap">
-            <BoxerAvatarCanvas
-              skin={displayedP1}
-              facing={1}
-              bgMode="hero"
-              animate
-              className="hero-avatar"
-            />
-          </div>
+          <HeroFighterContent skin={displayedP1} side="left" locked={step !== 'p1'} />
         </button>
 
         <div className="hero-vs" aria-hidden="true">
@@ -239,24 +236,14 @@ export function SelectCharacterScreen({
 
         <button
           type="button"
+          data-testid="solo-hero-right"
           className={`hero-corner hero-corner--cpu${step === 'cpu' ? ' hero-corner--picking' : ''}`}
           disabled={step !== 'ready'}
           onClick={goBackToCpu}
           title={step === 'ready' ? 'Click to change CPU fighter' : undefined}
         >
           {displayedCpu ? (
-            <>
-              <strong className="hero-name hero-name--cpu">{displayedCpu.name}</strong>
-              <div className="hero-avatar-wrap">
-                <BoxerAvatarCanvas
-                  skin={displayedCpu}
-                  facing={-1}
-                  bgMode="hero"
-                  animate
-                  className="hero-avatar"
-                />
-              </div>
-            </>
+            <HeroFighterContent skin={displayedCpu} side="right" locked={step === 'ready'} />
           ) : (
             <div className="hero-empty" aria-hidden="true" />
           )}
@@ -339,11 +326,13 @@ export function SelectCharacterScreen({
                 <BoxerAvatarCanvas
                   skin={fighter}
                   facing={1}
-                  bgMode="tile"
+                  bgMode="flag"
+                  expression={isLockedP1 || isLockedCpu ? 'taunt' : 'idle'}
                   animate={shouldBobInside}
                   className="tile-canvas"
                 />
                 <span className="tile-name">{fighter.name}</span>
+                <span className="tile-country">{fighter.countryCode}</span>
               </button>
             );
           })}

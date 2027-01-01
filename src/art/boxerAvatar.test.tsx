@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BoxerAvatarCanvas } from '../components/PixelCanvases';
+import { BoxerAvatarCanvas, CountryFlagBackdropCanvas } from '../components/PixelCanvases';
 import { AVATAR_SIZE, type AvatarExpression, drawBoxerAvatar } from './boxerAvatar';
 import { Frame } from './frame';
 import { ROSTER } from './skins';
@@ -80,16 +80,30 @@ describe('48x48 World Circuit boxer avatars', () => {
     expect(diffPixels(heroFrame, mirroredHero)).toBeGreaterThan(50);
   });
 
-  it('exposes optional expression prop on BoxerAvatarCanvas defaulting to idle', () => {
+  it('exposes expression, country, and bgMode attributes on BoxerAvatarCanvas and renders CountryFlagBackdropCanvas', () => {
     const { container, rerender } = render(
       <BoxerAvatarCanvas skin={ROSTER[0]} bgMode="flag" />,
     );
     const canvas = container.querySelector('canvas');
     expect(canvas).toHaveAttribute('width', String(AVATAR_SIZE));
     expect(canvas).toHaveAttribute('height', String(AVATAR_SIZE));
+    expect(canvas).toHaveAttribute('data-expression', 'idle');
+    expect(canvas).toHaveAttribute('data-country', 'ARG');
+    expect(canvas).toHaveAttribute('data-bg-mode', 'flag');
 
-    rerender(<BoxerAvatarCanvas skin={ROSTER[0]} bgMode="flag" expression="taunt" />);
-    expect(container.querySelector('canvas')).toBeInTheDocument();
+    rerender(<BoxerAvatarCanvas skin={ROSTER[1]} bgMode="hero" expression="taunt" />);
+    expect(canvas).toHaveAttribute('data-expression', 'taunt');
+    expect(canvas).toHaveAttribute('data-country', 'MEX');
+    expect(canvas).toHaveAttribute('data-bg-mode', 'hero');
+
+    const { container: flagContainer } = render(
+      <CountryFlagBackdropCanvas countryCode="ENG" width={96} height={48} className="hero-flag-bg" />,
+    );
+    const flagCanvas = flagContainer.querySelector('canvas');
+    expect(flagCanvas).toHaveAttribute('width', '96');
+    expect(flagCanvas).toHaveAttribute('height', '48');
+    expect(flagCanvas).toHaveAttribute('data-country', 'ENG');
+    expect(flagCanvas).toHaveClass('pixel-canvas', 'hero-flag-bg');
   });
 
   it('applies bobOffsetY and gloveOffsetY as additive deltas on top of expression offsets', () => {

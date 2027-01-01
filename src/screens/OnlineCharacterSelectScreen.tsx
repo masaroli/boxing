@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ROSTER, type BoxerCosmetic } from '../art/skins';
 import type { SfxId } from '../audio/soundEngine';
+import { HeroFighterContent, HeroFlagSplit } from '../components/CharacterSelectHero';
 import { BoxerAvatarCanvas, SoundIconCanvas, VsPixelCanvas } from '../components/PixelCanvases';
 import type { OnlineSessionState } from '../online/onlineClient';
 import { resolveDisplayNickname } from '../online/protocol';
@@ -198,6 +199,10 @@ export function OnlineCharacterSelectScreen({
   return (
     <section className="select-screen select-screen--online" aria-label="Online Character Select">
       <div className="hero-matchup">
+        <HeroFlagSplit
+          leftCountryCode={leftSkin.countryCode}
+          rightCountryCode={rightSkin.countryCode}
+        />
         <div className="hero-spotlights" aria-hidden="true" />
         <button
           type="button"
@@ -214,20 +219,12 @@ export function OnlineCharacterSelectScreen({
           className={`hero-corner hero-corner--p1${!leftLocked ? ' hero-corner--picking' : ''}`}
           data-testid="online-hero-left"
         >
-          <span className="hero-player-label hero-player-label--p1">
-            {leftPlayerName}
-            {leftLocked ? ' ✓' : ''}
-          </span>
-          <strong className="hero-name hero-name--p1">{leftSkin.name}</strong>
-          <div className="hero-avatar-wrap">
-            <BoxerAvatarCanvas
-              skin={leftSkin}
-              facing={1}
-              bgMode="hero"
-              animate
-              className="hero-avatar"
-            />
-          </div>
+          <HeroFighterContent
+            skin={leftSkin}
+            side="left"
+            locked={leftLocked}
+            playerLabel={`${leftPlayerName}${leftLocked ? ' ✓' : ''}`}
+          />
         </div>
 
         <div className="hero-vs hero-vs--online">
@@ -247,20 +244,12 @@ export function OnlineCharacterSelectScreen({
           className={`hero-corner hero-corner--cpu${!rightLocked ? ' hero-corner--picking' : ''}`}
           data-testid="online-hero-right"
         >
-          <span className="hero-player-label hero-player-label--p2">
-            {rightPlayerName}
-            {rightLocked ? ' ✓' : ''}
-          </span>
-          <strong className="hero-name hero-name--cpu">{rightSkin.name}</strong>
-          <div className="hero-avatar-wrap">
-            <BoxerAvatarCanvas
-              skin={rightSkin}
-              facing={-1}
-              bgMode="hero"
-              animate
-              className="hero-avatar"
-            />
-          </div>
+          <HeroFighterContent
+            skin={rightSkin}
+            side="right"
+            locked={rightLocked}
+            playerLabel={`${rightPlayerName}${rightLocked ? ' ✓' : ''}`}
+          />
         </div>
       </div>
 
@@ -339,11 +328,13 @@ export function OnlineCharacterSelectScreen({
                 <BoxerAvatarCanvas
                   skin={fighter}
                   facing={1}
-                  bgMode="tile"
+                  bgMode="flag"
+                  expression={leftTileLocked || rightTileLocked ? 'taunt' : 'idle'}
                   animate={shouldBobInside}
                   className="tile-canvas"
                 />
                 <span className="tile-name">{fighter.name}</span>
+                <span className="tile-country">{fighter.countryCode}</span>
               </button>
             );
           })}

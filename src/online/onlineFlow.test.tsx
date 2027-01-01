@@ -733,6 +733,117 @@ describe('Online Room End-to-End Flow', () => {
     });
   });
 
+  it('Online Character Select displays flag-backed tiles, Hero VS country names & flag backdrops, and authoritative idle -> taunt lock-in expressions', async () => {
+    const server = createInMemoryRoomServer();
+    const p1Client = server.makeClient();
+    const p2Client = server.makeClient();
+    p2Client.setNickname('CANELO_FAN');
+
+    const { unmount } = render(<App onlineClient={p1Client} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+    fireEvent.change(screen.getByLabelText(/nickname/i), { target: { value: 'ROQUE_FAN' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2Client.joinRoom('ABCD');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // All 6 roster tiles use flag backdrops with country codes
+    for (const [name, code] of [
+      ['ROQUE', 'ARG'],
+      ['CANELO', 'MEX'],
+      ['CASSIUS', 'USA'],
+      ['IVAN', 'RUS'],
+      ['PACO', 'ESP'],
+      ['LENNOX', 'ENG'],
+    ] as const) {
+      const tile = screen.getByRole('option', { name: new RegExp(name, 'i') });
+      expect(tile).toHaveTextContent(code);
+      const tileCanvas = tile.querySelector('canvas');
+      expect(tileCanvas).toHaveAttribute('data-bg-mode', 'flag');
+      expect(tileCanvas).toHaveAttribute('data-country', code);
+      expect(tileCanvas).toHaveAttribute('data-expression', 'idle');
+    }
+
+    // Both Hero VS corners start idle with full country names & flag backdrops
+    const heroLeft = screen.getByTestId('online-hero-left');
+    const heroRight = screen.getByTestId('online-hero-right');
+    expect(heroLeft).toHaveTextContent('ROQUE_FAN');
+    expect(heroLeft).toHaveTextContent('ROQUE');
+    expect(heroLeft).toHaveTextContent('ARGENTINA');
+    expect(screen.getByTestId('hero-flag-left')).toHaveAttribute('data-country', 'ARG');
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+
+    expect(heroRight).toHaveTextContent('CANELO_FAN');
+    expect(screen.getByTestId('hero-flag-right')).toBeInTheDocument();
+    expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+
+    // Rival (P2) locks CANELO (02, MEXICO) -> right Hero VS + CANELO tile switch to taunt; left stays idle
+    act(() => {
+      p2Client.lockFighter('02');
+    });
+    expect(heroRight).toHaveTextContent('CANELO');
+    expect(heroRight).toHaveTextContent('MEXICO');
+    expect(screen.getByTestId('hero-flag-right')).toHaveAttribute('data-country', 'MEX');
+    expect(heroRight.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+    const caneloTile = screen.getByRole('option', { name: /canelo/i });
+    expect(caneloTile).toBeDisabled();
+    expect(caneloTile.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+
+    // Move P1 cursor to IVAN (04, RUSSIA) -> Hero left updates country & flag while staying idle
+    act(() => {
+      fireEvent.keyDown(window, { key: 'ArrowDown' });
+    });
+    expect(heroLeft).toHaveTextContent('IVAN');
+    expect(heroLeft).toHaveTextContent('RUSSIA');
+    expect(screen.getByTestId('hero-flag-left')).toHaveAttribute('data-country', 'RUS');
+    expect(heroLeft.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+
+    // Also verify local P1 locking first switches left Hero VS + tile to taunt while rival stays idle
+    act(() => {
+      p1Client.disconnect();
+      p2Client.disconnect();
+    });
+    unmount();
+
+    const p1b = server.makeClient();
+    const p2b = server.makeClient();
+    render(<App onlineClient={p1b} />);
+    fireEvent.click(screen.getByRole('button', { name: /press start/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /online fight/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /create room/i }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await p2b.joinRoom('WXYZ');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const cassiusTile = screen.getByRole('option', { name: /cassius/i });
+    fireEvent.click(cassiusTile);
+    const heroLeftB = screen.getByTestId('online-hero-left');
+    const heroRightB = screen.getByTestId('online-hero-right');
+    expect(heroLeftB).toHaveTextContent('CASSIUS');
+    expect(heroLeftB).toHaveTextContent('USA');
+    expect(screen.getByTestId('hero-flag-left')).toHaveAttribute('data-country', 'USA');
+    expect(heroLeftB.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'taunt');
+    expect(cassiusTile.querySelector('canvas')).toHaveAttribute('data-expression', 'taunt');
+    expect(heroRightB.querySelector('canvas[data-expression]')).toHaveAttribute('data-expression', 'idle');
+
+    act(() => {
+      p1b.disconnect();
+      p2b.disconnect();
+    });
+  });
+
   it('shows OPPONENT LEFT overlay during online Character Select when rival disconnects and lets player return to lobby', async () => {
     const server = createInMemoryRoomServer();
     const p1Client = server.makeClient();
