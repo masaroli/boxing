@@ -72,10 +72,18 @@ export function RingScreen({
     rematch();
   };
 
+  const isPostMatchOpen = hud.outcome !== null;
+  const headlineTone =
+    hud.outcome === null || hud.outcome.reason === 'draw'
+      ? 'draw'
+      : hud.outcome.winner === 'left'
+        ? 'win'
+        : 'lose';
+
   return (
     <section className={`ring-screen${touchEnabled ? ' ring-screen--touch' : ''}`}>
       {/* Unboxed large arcade score HUD over uniform intro blue */}
-      <header className="ring-hud">
+      <header className="ring-hud" aria-hidden={isPostMatchOpen}>
         <div className="hud-side">
           <span className="hud-tag hud-tag--p1">P1</span>
           <strong className="hud-score-num" data-testid="score-left">
@@ -104,6 +112,7 @@ export function RingScreen({
             <button
               type="button"
               className="hud-icon-btn hud-icon-btn--sound"
+              disabled={isPostMatchOpen}
               aria-label={muted ? 'Unmute sound' : 'Mute sound'}
               aria-pressed={muted}
               title={muted ? 'Unmute sound' : 'Mute sound'}
@@ -196,6 +205,7 @@ export function RingScreen({
         <PostMatchScreen
           modeTag="SOLO WORLD CIRCUIT"
           headline={formatOutcome(hud.outcome)}
+          headlineTone={headlineTone}
           outcome={hud.outcome}
           leftScore={hud.leftScore}
           rightScore={hud.rightScore}

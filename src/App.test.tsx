@@ -311,6 +311,8 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     expect(postMatch).toHaveAttribute('role', 'status');
     expect(postMatch.closest('.ring-wrap')).toBeNull();
     expect(postMatch.parentElement).toHaveClass('ring-screen');
+    expect(hud).toHaveAttribute('aria-hidden', 'true');
+    expect(hud.querySelector('.hud-icon-btn--sound')).toBeDisabled();
 
     // Left (P1: ROQUE / ARGENTINA) lost -> defeat expression; Right (CPU: PACO / SPAIN) won -> taunt + WINNER
     const leftCard = screen.getByTestId('post-match-card-left');
@@ -390,6 +392,75 @@ describe('App 3-screen 9:16 arcade flow, 6-boxer roster & match UX', () => {
     );
     expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/STEEL CHIN\. CHAMPION HEART\./i);
     expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/ROQUE · ARGENTINA/i);
+  });
+
+  it('Ticket 04 Solo Draw: renders both fighters with defeat expression, DRAW_QUOTE, and DRAW · AT THE BELL attribution', () => {
+    render(<App />);
+    navigateToRing({ difficulty: 'easy' });
+
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+
+    // Trade with Easy AI until tied near the end of the round, then back away at the bell
+    for (let step = 0; step < 420; step++) {
+      if (screen.queryByTestId('post-match-screen')) break;
+      const leftScore = Number(screen.getByTestId('score-left').textContent);
+      const rightScore = Number(screen.getByTestId('score-right').textContent);
+      const clock = screen.getByTestId('match-clock').textContent ?? '1:00';
+      const [mins, secs] = clock.split(':').map(Number);
+      const secondsLeft = mins * 60 + secs;
+
+      if (leftScore === rightScore && leftScore > 0 && secondsLeft <= 2) {
+        // Tied right before the bell: back off left so neither scores in the final 2s
+        fireEvent.keyDown(window, { code: 'KeyA' });
+        act(() => {
+          vi.advanceTimersByTime(160);
+        });
+        fireEvent.keyUp(window, { code: 'KeyA' });
+      } else if (leftScore < rightScore || (leftScore === 0 && rightScore === 0)) {
+        // Behind (or opening): move right toward CPU and punch
+        fireEvent.keyDown(window, { code: 'KeyD' });
+        fireEvent.keyDown(window, { code: 'Space' });
+        fireEvent.keyUp(window, { code: 'Space' });
+        act(() => {
+          vi.advanceTimersByTime(160);
+        });
+        fireEvent.keyUp(window, { code: 'KeyD' });
+      } else if (leftScore === rightScore && leftScore > 0) {
+        // Tied mid-round: alternate up/down away from CPU
+        const evadeY = step % 4 < 2 ? 'KeyW' : 'KeyS';
+        fireEvent.keyDown(window, { code: evadeY });
+        act(() => {
+          vi.advanceTimersByTime(160);
+        });
+        fireEvent.keyUp(window, { code: evadeY });
+      } else {
+        // Ahead: pause briefly so CPU catches up
+        act(() => {
+          vi.advanceTimersByTime(160);
+        });
+      }
+    }
+
+    const postMatch = screen.getByTestId('post-match-screen');
+    expect(postMatch).toHaveTextContent(/^SOLO WORLD CIRCUITDRAW/i);
+    expect(screen.getByRole('heading', { name: 'DRAW' })).toHaveClass('pm-headline--draw');
+    const finalLeft = Number(screen.getByTestId('score-left').textContent);
+    const finalRight = Number(screen.getByTestId('score-right').textContent);
+    expect(finalLeft).toBe(finalRight);
+    expect(screen.getByTestId('post-match-score')).toHaveTextContent(`${finalLeft} – ${finalRight}`);
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('DECISION');
+    expect(
+      screen.getByTestId('post-match-card-left').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    expect(
+      screen.getByTestId('post-match-card-right').querySelector('canvas[data-expression]'),
+    ).toHaveAttribute('data-expression', 'defeat');
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(
+      /NO QUARTER GIVEN — STILL DEADLOCKED AT THE BELL!/i,
+    );
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent(/DRAW · AT THE BELL/i);
   });
 
   it('lets the player fight back with WASD, Arrow keys, and Space/J/Enter against Easy AI after READY — FIGHT!', () => {

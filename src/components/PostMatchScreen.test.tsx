@@ -34,6 +34,7 @@ describe('PostMatchScreen', () => {
       <PostMatchScreen
         modeTag="SOLO WORLD CIRCUIT"
         headline="YOU WIN — K.O.!"
+        headlineTone="win"
         outcome={{ reason: 'ko', winner: 'left' }}
         leftScore={50}
         rightScore={12}
@@ -48,6 +49,7 @@ describe('PostMatchScreen', () => {
     );
 
     expect(screen.getByTestId('post-match-screen')).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('heading', { name: 'YOU WIN — K.O.!' })).toHaveClass('pm-headline--win');
     expect(screen.getByTestId('post-match-score')).toHaveTextContent('50 – 12');
     expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('K.O.');
 
@@ -82,11 +84,12 @@ describe('PostMatchScreen', () => {
     expect(onRematch).toHaveBeenCalledTimes(1);
   });
 
-  it('renders Draw with both fighters in defeat expression and DRAW_QUOTE', () => {
+  it('renders Draw with both fighters in defeat expression, DRAW_QUOTE, and DRAW · AT THE BELL attribution', () => {
     render(
       <PostMatchScreen
         modeTag="SOLO WORLD CIRCUIT"
         headline="DRAW"
+        headlineTone="draw"
         outcome={{ reason: 'draw' }}
         leftScore={18}
         rightScore={18}
@@ -96,6 +99,7 @@ describe('PostMatchScreen', () => {
       />,
     );
 
+    expect(screen.getByRole('heading', { name: 'DRAW' })).toHaveClass('pm-headline--draw');
     expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('DECISION');
     expect(
       screen.getByTestId('post-match-card-left').querySelector('canvas[data-expression]'),
@@ -106,5 +110,72 @@ describe('PostMatchScreen', () => {
     expect(screen.getByTestId('post-match-badge-left')).toHaveTextContent('TIED');
     expect(screen.getByTestId('post-match-badge-right')).toHaveTextContent('TIED');
     expect(screen.getByTestId('post-match-quote')).toHaveTextContent(DRAW_QUOTE);
+    expect(screen.getByTestId('post-match-quote')).toHaveTextContent('DRAW · AT THE BELL');
+  });
+
+  it('renders decision/forfeit/disconnect variants with headlineTone="lose", statusBanner, and player nicknames', () => {
+    const { rerender } = render(
+      <PostMatchScreen
+        modeTag="ONLINE BOUT · ROOM ABCD"
+        headline="YOU LOSE — DECISION"
+        headlineTone="lose"
+        outcome={{ reason: 'decision', winner: 'left' }}
+        leftScore={22}
+        rightScore={14}
+        leftCorner={{ roleLabel: 'RIVAL (P1)', nickname: 'IRON_MIKE', skin: ROSTER[4] }}
+        rightCorner={{ roleLabel: 'YOU (P2)', nickname: 'LONDON_KID', skin: ROSTER[5] }}
+        statusBanner="WAITING FOR RIVAL..."
+        actions={[{ label: 'MAIN SCREEN', variant: 'secondary', onClick: vi.fn() }]}
+      />,
+    );
+
+    expect(screen.getByRole('heading', { name: 'YOU LOSE — DECISION' })).toHaveClass(
+      'pm-headline--lose',
+    );
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('DECISION');
+    expect(screen.getByTestId('post-match-card-left')).toHaveTextContent('IRON_MIKE');
+    expect(screen.getByTestId('post-match-card-right')).toHaveTextContent('LONDON_KID');
+    expect(screen.getByTestId('post-match-badge-left')).toHaveTextContent('WINNER');
+    expect(screen.getByTestId('post-match-badge-right')).toHaveTextContent('DEFEAT');
+    expect(screen.getByTestId('post-match-status')).toHaveTextContent('WAITING FOR RIVAL...');
+
+    rerender(
+      <PostMatchScreen
+        modeTag="ONLINE BOUT · ROOM ABCD"
+        headline="YOU FORFEITED — YOU LOSE"
+        headlineTone="lose"
+        outcome={{ reason: 'forfeit', winner: 'left' }}
+        leftScore={6}
+        rightScore={4}
+        leftCorner={{ roleLabel: 'RIVAL (P1)', nickname: 'IRON_MIKE', skin: ROSTER[4] }}
+        rightCorner={{ roleLabel: 'YOU (P2)', nickname: 'LONDON_KID', skin: ROSTER[5] }}
+        statusBanner="RIVAL WANTS REMATCH"
+        actions={[{ label: 'REMATCH', variant: 'primary', onClick: vi.fn() }]}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'YOU FORFEITED — YOU LOSE' })).toHaveClass(
+      'pm-headline--lose',
+    );
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('FORFEIT');
+    expect(screen.getByTestId('post-match-badge-right')).toHaveTextContent('DEFEAT');
+    expect(screen.getByTestId('post-match-status')).toHaveTextContent('RIVAL WANTS REMATCH');
+
+    rerender(
+      <PostMatchScreen
+        modeTag="ONLINE BOUT"
+        headline="OPPONENT DISCONNECTED — YOU WIN"
+        headlineTone="win"
+        outcome={{ reason: 'disconnect', winner: 'right' }}
+        leftScore={10}
+        rightScore={12}
+        leftCorner={{ roleLabel: 'RIVAL (P1)', nickname: 'IRON_MIKE', skin: ROSTER[4] }}
+        rightCorner={{ roleLabel: 'YOU (P2)', nickname: 'LONDON_KID', skin: ROSTER[5] }}
+        statusBanner="OPPONENT LEFT"
+        actions={[{ label: 'ONLINE LOBBY', variant: 'primary', onClick: vi.fn() }]}
+      />,
+    );
+    expect(screen.getByTestId('post-match-finish-badge')).toHaveTextContent('DISCONNECT');
+    expect(screen.getByTestId('post-match-badge-left')).toHaveTextContent('DEFEAT');
+    expect(screen.getByTestId('post-match-badge-right')).toHaveTextContent('WINNER');
   });
 });

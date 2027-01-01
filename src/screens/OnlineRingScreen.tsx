@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ROSTER } from '../art/skins';
+import { resolveSkinById } from '../art/skins';
 import type { SfxId } from '../audio/soundEngine';
 import { TouchPunchButton, VirtualJoystick } from '../components/MobileControls';
 import { SoundIconCanvas } from '../components/PixelCanvases';
@@ -217,8 +217,16 @@ export function OnlineRingScreen({
     !sessionState.isLocalReconnecting &&
     (sessionState.connectionStatus === 'closed' || sessionState.connectionStatus === 'error');
 
-  const leftSkin = ROSTER.find((skin) => skin.id === sessionState.leftSkinId) ?? ROSTER[0];
-  const rightSkin = ROSTER.find((skin) => skin.id === sessionState.rightSkinId) ?? ROSTER[0];
+  const isPostMatchOpen = terminalOutcome !== null;
+  const displayRoomCode = sessionState.matchResult?.roomCode ?? sessionState.roomCode;
+  const leftSkin = resolveSkinById(sessionState.leftSkinId);
+  const rightSkin = resolveSkinById(sessionState.rightSkinId);
+  const headlineTone =
+    terminalOutcome === null || terminalOutcome.reason === 'draw'
+      ? 'draw'
+      : terminalOutcome.winner === viewerSeat
+        ? 'win'
+        : 'lose';
 
   const resolveOnlinePostMatchControls = (): {
     readonly statusBanner: string | null;
@@ -280,7 +288,7 @@ export function OnlineRingScreen({
 
   return (
     <section className={`ring-screen${touchEnabled ? ' ring-screen--touch' : ''}`}>
-      <header className="ring-hud">
+      <header className="ring-hud" aria-hidden={isPostMatchOpen}>
         <div className="hud-side">
           <div className="hud-name-row">
             <span className="hud-tag hud-tag--p1 hud-tag--name" data-testid="hud-name-left">
@@ -328,6 +336,7 @@ export function OnlineRingScreen({
             <button
               type="button"
               className="hud-icon-btn hud-icon-btn--sound"
+              disabled={isPostMatchOpen}
               aria-label={muted ? 'Unmute sound' : 'Mute sound'}
               aria-pressed={muted}
               title={muted ? 'Unmute sound' : 'Mute sound'}
@@ -470,8 +479,9 @@ export function OnlineRingScreen({
 
       {terminalOutcome && postMatchControls && (
         <PostMatchScreen
-          modeTag={`ONLINE BOUT · ROOM ${sessionState.roomCode}`}
+          modeTag={displayRoomCode ? `ONLINE BOUT · ROOM ${displayRoomCode}` : 'ONLINE BOUT'}
           headline={formatOnlineOutcome(terminalOutcome, viewerSeat)}
+          headlineTone={headlineTone}
           outcome={terminalOutcome}
           leftScore={sessionState.matchResult?.leftScore ?? hud.leftScore}
           rightScore={sessionState.matchResult?.rightScore ?? hud.rightScore}

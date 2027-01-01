@@ -15,9 +15,12 @@ export interface PostMatchAction {
   readonly onClick: () => void;
 }
 
+export type PostMatchHeadlineTone = 'win' | 'lose' | 'draw';
+
 export interface PostMatchScreenProps {
   readonly modeTag: string;
   readonly headline: string;
+  readonly headlineTone: PostMatchHeadlineTone;
   readonly outcome: OnlineMatchOutcome;
   readonly leftScore: number;
   readonly rightScore: number;
@@ -58,11 +61,6 @@ function resolveCardBadge(
   return outcome.reason === 'ko' ? 'K.O.' : 'DEFEAT';
 }
 
-function resolveHeadlineClass(winnerSide: FighterSide | null, headline: string): string {
-  if (winnerSide === null) return 'pm-headline--draw';
-  return headline.includes('YOU WIN') ? 'pm-headline--win' : 'pm-headline--lose';
-}
-
 function resolveQuote(
   winnerSide: FighterSide | null,
   leftSkin: BoxerCosmetic,
@@ -82,7 +80,7 @@ function resolveQuote(
   }
   return {
     text: DRAW_QUOTE,
-    attribution: 'SPLIT DECISION · AT THE BELL',
+    attribution: 'DRAW · AT THE BELL',
   };
 }
 
@@ -99,6 +97,7 @@ function resolveActionClass(variant: PostMatchAction['variant'] = 'secondary'): 
 export function PostMatchScreen({
   modeTag,
   headline,
+  headlineTone,
   outcome,
   leftScore,
   rightScore,
@@ -109,7 +108,7 @@ export function PostMatchScreen({
 }: PostMatchScreenProps) {
   const winnerSide = resolveWinnerSide(outcome);
   const finishBadge = resolveFinishBadge(outcome);
-  const headlineToneClass = resolveHeadlineClass(winnerSide, headline);
+  const headlineToneClass = `pm-headline--${headlineTone}`;
   const quote = resolveQuote(winnerSide, leftCorner.skin, rightCorner.skin);
 
   const corners = [

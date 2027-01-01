@@ -182,6 +182,11 @@ export function pickContrastingOpponent(player: BoxerCosmetic): BoxerCosmetic {
   return best;
 }
 
+/** Resolve a boxer cosmetic skin by ID, falling back to the first roster fighter. */
+export function resolveSkinById(id: string): BoxerCosmetic {
+  return ROSTER.find((skin) => skin.id === id) ?? ROSTER[0];
+}
+
 /** Resolve player and CPU skins from persisted/requested IDs, guaranteeing they are always distinct. */
 export function resolveMatchupSkins(
   playerSkinId: unknown,

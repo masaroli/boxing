@@ -1245,7 +1245,6 @@ button {
   overflow-y: auto;
   overflow-x: hidden;
   background: linear-gradient(180deg, #040814 0%, #0b1326 52%, #050913 100%);
-  padding: 0.75rem 0.7rem 0.85rem;
   display: flex;
   flex-direction: column;
   color: #f8fafc;
@@ -1256,6 +1255,7 @@ button {
   max-width: 480px;
   min-height: 100%;
   margin: 0 auto;
+  padding: 0.75rem 0.7rem 0.85rem;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -1523,4 +1523,46 @@ button {
   background: #0f172a;
   color: #e2e8f0;
   border-color: #475569;
+}
+
+/* Landscape mobile phones (e.g. 640x360, 844x390): split portraits left & summary/actions right above the fold */
+@media (orientation: landscape) and (max-height: 560px) {
+  .pm-inner {
+    max-width: 720px;
+    padding: 0.55rem 0.75rem 0.65rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+      'split top'
+      'split quote'
+      'split actions';
+    align-items: center;
+    gap: 0.4rem 0.75rem;
+  }
+
+  .pm-top {
+    grid-area: top;
+  }
+
+  .pm-split {
+    grid-area: split;
+    align-self: stretch;
+    align-items: center;
+  }
+
+  .pm-quote-box {
+    grid-area: quote;
+    padding: 0.38rem 0.5rem;
+  }
+
+  .pm-actions {
+    grid-area: actions;
+    align-self: end;
+  }
+
+  .pm-action-btn {
+    padding: 0.42rem 0.6rem;
+    font-size: 0.76rem;
+  }
 }
