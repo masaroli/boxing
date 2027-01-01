@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { ROSTER } from '../art/skins';
 import type { SfxId } from '../audio/soundEngine';
 import { TouchPunchButton, VirtualJoystick } from '../components/MobileControls';
 import { SoundIconCanvas } from '../components/PixelCanvases';
+import { PostMatchScreen, type PostMatchAction } from '../components/PostMatchScreen';
 import type { FighterSide, MatchEvent } from '../engine/matchEngine';
 import { createTouchController } from '../input/touchInput';
 import { formatClock, formatOutcome } from '../matchHud';
@@ -215,6 +217,67 @@ export function OnlineRingScreen({
     !sessionState.isLocalReconnecting &&
     (sessionState.connectionStatus === 'closed' || sessionState.connectionStatus === 'error');
 
+  const leftSkin = ROSTER.find((skin) => skin.id === sessionState.leftSkinId) ?? ROSTER[0];
+  const rightSkin = ROSTER.find((skin) => skin.id === sessionState.rightSkinId) ?? ROSTER[0];
+
+  const resolveOnlinePostMatchControls = (): {
+    readonly statusBanner: string | null;
+    readonly actions: readonly PostMatchAction[];
+  } => {
+    if (
+      sessionState.opponentLeft ||
+      sessionState.connectionStatus === 'closed' ||
+      sessionState.connectionStatus === 'error'
+    ) {
+      return {
+        statusBanner: sessionState.opponentLeft ? 'OPPONENT LEFT' : 'DISCONNECTED',
+        actions: [
+          { label: 'ONLINE LOBBY', variant: 'primary', onClick: handleBackToLobby },
+          { label: 'MAIN SCREEN', variant: 'secondary', onClick: handleBackToMain },
+        ],
+      };
+    }
+
+    if (myPostMatchVote !== null) {
+      return {
+        statusBanner: 'WAITING FOR RIVAL...',
+        actions: [{ label: 'MAIN SCREEN', variant: 'secondary', onClick: handleBackToMain }],
+      };
+    }
+
+    const statusBanner =
+      rivalPostMatchVote === 'rematch'
+        ? 'RIVAL WANTS REMATCH'
+        : rivalPostMatchVote === 'change-fighter'
+          ? 'RIVAL WANTS TO CHANGE FIGHTER'
+          : null;
+
+    return {
+      statusBanner,
+      actions: [
+        {
+          label: 'REMATCH',
+          variant: 'primary',
+          onClick: () => {
+            onPlaySfx?.('menu-confirm');
+            onlineClient.sendPostMatchAction('rematch');
+          },
+        },
+        {
+          label: 'CHANGE FIGHTER',
+          variant: 'accent',
+          onClick: () => {
+            onPlaySfx?.('menu-confirm');
+            onlineClient.sendPostMatchAction('change-fighter');
+          },
+        },
+        { label: 'MAIN SCREEN', variant: 'secondary', onClick: handleBackToMain },
+      ],
+    };
+  };
+
+  const postMatchControls = terminalOutcome ? resolveOnlinePostMatchControls() : null;
+
   return (
     <section className={`ring-screen${touchEnabled ? ' ring-screen--touch' : ''}`}>
       <header className="ring-hud">
@@ -367,97 +430,22 @@ export function OnlineRingScreen({
           </div>
         )}
 
-        {terminalOutcome ? (
-          <div className="ring-overlay" role="status">
-            <strong>{formatOnlineOutcome(terminalOutcome, viewerSeat)}</strong>
+        {!terminalOutcome && isDisconnectedHard && (
+          <div className="ring-overlay" role="alert">
+            <strong>DISCONNECTED</strong>
             <p className="overlay-score">
-              {hud.leftScore} – {hud.rightScore}
+              {sessionState.errorMessage ?? 'Connection to server lost.'}
             </p>
-
-            {sessionState.opponentLeft ||
-            sessionState.connectionStatus === 'closed' ||
-            sessionState.connectionStatus === 'error' ? (
-              <>
-                <p className="overlay-status">
-                  {sessionState.opponentLeft ? 'OPPONENT LEFT' : 'DISCONNECTED'}
-                </p>
-                <div className="overlay-actions">
-                  <button
-                    type="button"
-                    className="overlay-btn overlay-btn--primary"
-                    onClick={handleBackToLobby}
-                  >
-                    ONLINE LOBBY
-                  </button>
-                  <button type="button" className="overlay-btn" onClick={handleBackToMain}>
-                    MAIN SCREEN
-                  </button>
-                </div>
-              </>
-            ) : myPostMatchVote !== null ? (
-              <>
-                <p className="overlay-status">WAITING FOR RIVAL...</p>
-                <div className="overlay-actions">
-                  <button type="button" className="overlay-btn" onClick={handleBackToMain}>
-                    MAIN SCREEN
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                {rivalPostMatchVote !== null && (
-                  <p className="overlay-status">
-                    {rivalPostMatchVote === 'rematch'
-                      ? 'RIVAL WANTS REMATCH'
-                      : 'RIVAL WANTS TO CHANGE FIGHTER'}
-                  </p>
-                )}
-                <div className="overlay-actions">
-                  <button
-                    type="button"
-                    className="overlay-btn overlay-btn--primary"
-                    onClick={() => {
-                      onPlaySfx?.('menu-confirm');
-                      onlineClient.sendPostMatchAction('rematch');
-                    }}
-                  >
-                    REMATCH
-                  </button>
-                  <button
-                    type="button"
-                    className="overlay-btn"
-                    onClick={() => {
-                      onPlaySfx?.('menu-confirm');
-                      onlineClient.sendPostMatchAction('change-fighter');
-                    }}
-                  >
-                    CHANGE FIGHTER
-                  </button>
-                  <button type="button" className="overlay-btn" onClick={handleBackToMain}>
-                    MAIN SCREEN
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        ) : (
-          isDisconnectedHard && (
-            <div className="ring-overlay" role="alert">
-              <strong>DISCONNECTED</strong>
-              <p className="overlay-score">
-                {sessionState.errorMessage ?? 'Connection to server lost.'}
-              </p>
-              <div className="overlay-actions">
-                <button
-                  type="button"
-                  className="overlay-btn overlay-btn--primary"
-                  onClick={handleBackToMain}
-                >
-                  MAIN SCREEN
-                </button>
-              </div>
+            <div className="overlay-actions">
+              <button
+                type="button"
+                className="overlay-btn overlay-btn--primary"
+                onClick={handleBackToMain}
+              >
+                MAIN SCREEN
+              </button>
             </div>
-          )
+          </div>
         )}
       </div>
 
@@ -478,6 +466,28 @@ export function OnlineRingScreen({
             ROOM {sessionState.roomCode} · WASD / ARROWS: MOVE · SPACE / J / ENTER: PUNCH · P / ESC: MENU
           </p>
         </footer>
+      )}
+
+      {terminalOutcome && postMatchControls && (
+        <PostMatchScreen
+          modeTag={`ONLINE BOUT · ROOM ${sessionState.roomCode}`}
+          headline={formatOnlineOutcome(terminalOutcome, viewerSeat)}
+          outcome={terminalOutcome}
+          leftScore={sessionState.matchResult?.leftScore ?? hud.leftScore}
+          rightScore={sessionState.matchResult?.rightScore ?? hud.rightScore}
+          leftCorner={{
+            roleLabel: viewerSeat === 'left' ? 'YOU (P1)' : 'RIVAL (P1)',
+            nickname: leftHudName,
+            skin: leftSkin,
+          }}
+          rightCorner={{
+            roleLabel: viewerSeat === 'right' ? 'YOU (P2)' : 'RIVAL (P2)',
+            nickname: rightHudName,
+            skin: rightSkin,
+          }}
+          statusBanner={postMatchControls.statusBanner}
+          actions={postMatchControls.actions}
+        />
       )}
     </section>
   );

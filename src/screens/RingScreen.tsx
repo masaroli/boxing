@@ -3,6 +3,7 @@ import type { BoxerCosmetic } from '../art/skins';
 import type { SfxId } from '../audio/soundEngine';
 import { TouchPunchButton, VirtualJoystick } from '../components/MobileControls';
 import { SoundIconCanvas } from '../components/PixelCanvases';
+import { PostMatchScreen } from '../components/PostMatchScreen';
 import type { AiDifficulty } from '../engine/aiController';
 import type { MatchEvent } from '../engine/matchEngine';
 import { createTouchController } from '../input/touchInput';
@@ -19,6 +20,7 @@ export interface RingScreenProps {
   readonly onToggleMuted: () => void;
   readonly onPlaySfx?: (id: SfxId) => void;
   readonly onMatchEvents?: (events: readonly MatchEvent[]) => void;
+  readonly onChangeFighter: () => void;
   readonly onMainScreen: () => void;
 }
 
@@ -31,6 +33,7 @@ export function RingScreen({
   onToggleMuted,
   onPlaySfx,
   onMatchEvents,
+  onChangeFighter,
   onMainScreen,
 }: RingScreenProps) {
   const [paused, setPaused] = useState(false);
@@ -167,27 +170,6 @@ export function RingScreen({
             </div>
           </div>
         )}
-
-        {hud.outcome && (
-          <div className="ring-overlay" role="status">
-            <strong>{formatOutcome(hud.outcome)}</strong>
-            <p className="overlay-score">
-              {hud.leftScore} – {hud.rightScore}
-            </p>
-            <div className="overlay-actions">
-              <button
-                type="button"
-                className="overlay-btn overlay-btn--primary"
-                onClick={handleRematch}
-              >
-                REMATCH
-              </button>
-              <button type="button" className="overlay-btn" onClick={onMainScreen}>
-                MAIN SCREEN
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Touch controls auto-enable on touch devices (below ring in portrait, flanking in landscape) */}
@@ -208,6 +190,23 @@ export function RingScreen({
             WASD / ARROWS: MOVE · SPACE / J / ENTER: PUNCH · P / ESC: PAUSE
           </p>
         </footer>
+      )}
+
+      {hud.outcome && (
+        <PostMatchScreen
+          modeTag="SOLO WORLD CIRCUIT"
+          headline={formatOutcome(hud.outcome)}
+          outcome={hud.outcome}
+          leftScore={hud.leftScore}
+          rightScore={hud.rightScore}
+          leftCorner={{ roleLabel: 'P1', skin: playerSkin }}
+          rightCorner={{ roleLabel: 'CPU', skin: cpuSkin }}
+          actions={[
+            { label: 'REMATCH', variant: 'primary', onClick: handleRematch },
+            { label: 'CHANGE FIGHTER', variant: 'accent', onClick: onChangeFighter },
+            { label: 'MAIN SCREEN', variant: 'secondary', onClick: onMainScreen },
+          ]}
+        />
       )}
     </section>
   );
